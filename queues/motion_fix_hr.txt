@@ -1,0 +1,2 @@
+mothership_raton_nm_2025_hr2 8.0 -3.5 160 160 supercell_nudge_hr 0
+classic_enid_ok_2026_hr2 14.5 6.0 160 160 supercell_nudge_hr 0
