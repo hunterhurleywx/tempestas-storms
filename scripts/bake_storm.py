@@ -86,6 +86,8 @@ FIELDS3D = [  # name, builder(nc)->array, encoding, params, resolution stride (1
     ("u", lambda g: g("uinterp"), "lin8", {"limit": 60.0, "deadband": 0.25}, 2),
     ("v", lambda g: g("vinterp"), "lin8", {"limit": 60.0, "deadband": 0.25}, 2),
     ("thpert", lambda g: g("thpert"), "lin8", {"limit": 15.0, "deadband": 0.1}, 2),
+    # 3-D radar reflectivity (CM1's own): echo tops, radar elevation scans, hail cores aloft
+    ("dbz", lambda g: g("dbz"), "dbz8", {}, 2),
 ]
 FIELDS2D = [  # name, variable, encoding, params
     ("cref", "cref", "dbz8", {}),
