@@ -1,0 +1,79 @@
+name: storms
+
+# Runs a batch of CM1 storm simulations for the Tempestas storm library, one storm per runner.
+# Each storm: run CM1 -> 30-min sanity check (a storm must have formed) -> preview -> trimmed netCDF.
+on:
+  workflow_dispatch:
+    inputs:
+      queue:
+        description: "Queue file (lines: name umove vmove nx ny template irandp)"
+        default: queues/rerun_nudge.txt
+      only:
+        description: "Comma-separated storm names to run (empty = whole queue)"
+        default: ""
+      max_parallel:
+        description: "Max storms at once"
+        default: "20"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gfortran libnetcdff-dev netcdf-bin > /dev/null
+      - name: Build CM1
+        run: bash cm1/build.sh build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cm1-build
+          path: build/
+          retention-days: 3
+      - name: Storm matrix
+        id: matrix
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          only = {s.strip() for s in "${{ inputs.only }}".split(",") if s.strip()}
+          rows = [l.strip() for l in open("${{ inputs.queue }}") if l.strip() and not l.startswith("#")]
+          rows = [r for r in rows if not only or r.split()[0] in only]
+          print("matrix=" + json.dumps(rows))
+          PY
+
+  storm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix:
+        storm: ${{ fromJSON(needs.build.outputs.matrix) }}
+    name: ${{ matrix.storm }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install runtime
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gfortran libnetcdff-dev netcdf-bin python3-netcdf4 python3-matplotlib python3-pil > /dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          name: cm1-build
+          path: build
+      - name: Storm name
+        id: n
+        run: echo "name=$(echo '${{ matrix.storm }}' | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+      - name: Run storm
+        run: |
+          chmod +x build/cm1.exe
+          bash scripts/run_storm.sh "${{ matrix.storm }}" build out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: storm-${{ steps.n.outputs.name }}
+          path: out/${{ steps.n.outputs.name }}
+          retention-days: 14
+          compression-level: 0

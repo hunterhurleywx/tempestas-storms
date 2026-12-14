@@ -1,0 +1,63 @@
+#!/bin/bash
+# Run one CM1 storm, verify a storm actually formed, render a preview and trim the output.
+#   bash scripts/run_storm.sh "<name> <umove> <vmove> <nx> <ny> <template> <irandp>" <cm1-build-dir> <out-dir>
+# Fails (exit 3) early if no storm has formed 30 simulated minutes in (max w < 10 m/s).
+set -uo pipefail
+read -r NAME UM VM NX NY TPL RP <<< "$1"
+BUILD="$(realpath "$2")"; OUT="$(realpath -m "$3")"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+RUN="$PWD/run_$NAME"
+CHECK_FILE=31          # cm1out_000031.nc = t = 30 min (one file per minute, file 1 = t = 0)
+MIN_W=10               # m/s
+
+rm -rf "$RUN" && mkdir -p "$RUN" "$OUT/$NAME/nc"
+cp -r "$BUILD"/. "$RUN"/
+cp "$REPO/cases/$NAME.input_sounding" "$RUN/input_sounding"
+sed -e 's/^\( *isnd *= *\)[0-9]*/\17/' \
+    -e "s/^\( *umove *= *\)[-0-9.]*/\1$UM/" -e "s/^\( *vmove *= *\)[-0-9.]*/\1$VM/" \
+    -e "s/^\( *nx *= *\)[0-9]*/\1$NX/" -e "s/^\( *ny *= *\)[0-9]*/\1$NY/" \
+    -e "s/^\( *irandp *= *\)[0-9]*/\1$RP/" \
+    "$REPO/cm1/templates/$TPL.namelist" > "$RUN/namelist.input"
+
+cd "$RUN"
+export OMP_NUM_THREADS=$(nproc) OMP_STACKSIZE=512M
+ulimit -s unlimited
+START=$(date +%s)
+./cm1.exe > cm1out.log 2>&1 &
+PID=$!
+checked=0
+while kill -0 $PID 2>/dev/null; do
+  sleep 20
+  if [ $checked = 0 ] && [ -f "$(printf 'cm1out_%06d.nc' $((CHECK_FILE + 1)))" ]; then
+    checked=1
+    W=$(python3 -c "
+from netCDF4 import Dataset; import numpy as np
+with Dataset('$(printf 'cm1out_%06d.nc' $CHECK_FILE)') as nc: print(round(float(np.max(nc['winterp'][0])),1))")
+    echo "sanity check at 30 min: max w = $W m/s"
+    if python3 -c "import sys; sys.exit(0 if $W >= $MIN_W else 1)"; then :; else
+      echo "NO STORM: max w $W < $MIN_W m/s at 30 min, stopping"; kill $PID; wait $PID
+      echo "no_storm w30=$W" > "$OUT/$NAME/FAILED"; exit 3
+    fi
+  fi
+done
+wait $PID; RC=$?
+WALL=$(( $(date +%s) - START ))
+FRAMES=$(ls cm1out_0*.nc 2>/dev/null | wc -l)
+echo "cm1 rc=$RC frames=$FRAMES wall=${WALL}s cores=$(nproc)"
+[ $RC -eq 0 ] && [ "$FRAMES" -ge 150 ] || { tail -30 cm1out.log; echo "cm1 rc=$RC frames=$FRAMES" > "$OUT/$NAME/FAILED"; exit 2; }
+
+# preview (GIF, key frames, per-minute stats)
+python3 "$REPO/scripts/cm1_preview.py" "$RUN" "$OUT/$NAME/$NAME" "$NAME" 3 || echo "preview failed"
+
+# trim: keep only fields the game uses, deflate level 5 + shuffle; delete each raw file as we go
+KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qc,qr,qi,qs,qg,ncg,dbz,uinterp,vinterp,winterp,zvort,cref,uh,rain,prate,cpc,cph,sws,svs,sps,srs,sgs,sus,shs"
+for f in cm1out_0*.nc; do
+  vars=$(ncdump -h "$f" | awk -v keep=",$KEEP," '/^\t[a-z].*\(/{split($2,a,"("); if (index(keep, ","a[1]",")) print a[1]}' | paste -sd, -)
+  nccopy -d5 -s -V "$vars" "$f" "$OUT/$NAME/nc/$f" && rm -f "$f"
+done
+cp namelist.input input_sounding cm1out.log "$OUT/$NAME/"
+cat > "$OUT/$NAME/meta.txt" <<EOF
+name=$NAME umove=$UM vmove=$VM nx=$NX ny=$NY template=$TPL irandp=$RP
+frames=$FRAMES wall_seconds=$WALL cores=$(nproc) cm1_commit=38ea3449b33e9e8547419ef6959f2df8d1a75c63
+EOF
+du -sh "$OUT/$NAME"
