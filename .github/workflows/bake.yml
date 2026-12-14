@@ -1,0 +1,81 @@
+name: bake
+
+# Bake CM1 storm runs (in R2) into Tempestas storm packs (.tstorm), one storm per runner.
+# Each storm is baked twice: "std" (pooled to half the run's resolution) and "hd" (full resolution).
+on:
+  workflow_dispatch:
+    inputs:
+      storms:
+        description: "Comma-separated CM1 run names (e.g. moore_2013_rap_hr,keota_2023_rap_hr)"
+        required: true
+      source_prefix:
+        description: "R2 prefix holding the runs"
+        default: "library/hires"
+      every:
+        description: "Keep every Nth minute"
+        default: "2"
+      out_prefix:
+        description: "R2 prefix for the packs"
+        default: "packs/v1"
+      max_parallel:
+        default: "20"
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      storms: ${{ steps.m.outputs.storms }}
+    steps:
+      - id: m
+        run: |
+          python3 -c "import json; print('storms=' + json.dumps([s.strip() for s in '${{ inputs.storms }}'.split(',') if s.strip()]))" >> "$GITHUB_OUTPUT"
+
+  bake:
+    needs: matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix:
+        storm: ${{ fromJSON(needs.matrix.outputs.storms) }}
+    name: bake ${{ matrix.storm }}
+    env:
+      R2_KEY: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-netcdf4 python3-numpy python3-boto3 > /dev/null
+      - name: Bake std + hd
+        run: |
+          mkdir -p packs
+          python3 scripts/bake_storm.py "r2:${{ inputs.source_prefix }}/${{ matrix.storm }}" "packs/${{ matrix.storm }}_std.tstorm" \
+            --name "${{ matrix.storm }}" --every ${{ inputs.every }} --grid-stride 2 --fingerprint-from library/library_index.tsv
+          python3 scripts/bake_storm.py "r2:${{ inputs.source_prefix }}/${{ matrix.storm }}" "packs/${{ matrix.storm }}_hd.tstorm" \
+            --name "${{ matrix.storm }}" --every ${{ inputs.every }} --grid-stride 1 --fingerprint-from library/library_index.tsv
+          ls -la packs
+      - name: Upload packs to R2
+        run: |
+          aws configure set default.s3.multipart_threshold 512MB
+          aws configure set default.s3.multipart_chunksize 128MB
+          for t in std hd; do
+            aws s3 cp "packs/${{ matrix.storm }}_$t.tstorm" "s3://$R2_BUCKET/${{ inputs.out_prefix }}/$t/${{ matrix.storm }}.tstorm" \
+              --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pack-std-${{ matrix.storm }}
+          path: packs/${{ matrix.storm }}_std.tstorm
+          retention-days: 30
+          compression-level: 0
