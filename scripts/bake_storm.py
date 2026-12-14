@@ -13,6 +13,7 @@ FORMAT (little-endian), version 1
 3-D chunk = deflate( brick bitmask (ceil(nBricks/8) bytes, LSB first) + kept 16^3 bricks (x fastest) ).
     Bricks are numbered x fastest, then y, then z over the field's own grid padded to multiples of 16.
 2-D chunk = deflate( each 2-D field as nx*ny bytes, x fastest ), fields in header order.
+Winds (u, v, sfc_u, sfc_v) are storm-relative: add motion.u / motion.v for ground-relative wind.
 Encodings: log8  v = 0 if q < qmin else round(255 * ln(q/qmin) / ln(qmax/qmin)), clamped to 1..255
            lin8  v = round(127.5 + 127.5 * x / limit), clamped 0..255; empty value 128 (dead-band applied first)
            dbz8  v = 0 if dBZ < 0 else round(dBZ * 3), clamped 1..255   (0.33 dBZ steps up to 85 dBZ)
@@ -80,11 +81,20 @@ FIELDS3D = [  # name, builder(nc)->array, encoding, params, resolution stride (1
     ("hail", lambda g: g("qg"), "log8", {"qmin": 2e-5, "qmax": 2e-2}, 1),
     ("w", lambda g: g("winterp"), "lin8", {"limit": 60.0, "deadband": 1.0}, 2),
     ("zvort", lambda g: g("zvort"), "lin8", {"limit": 0.05, "deadband": 0.004}, 2),
+    # storm-relative winds (add motion.u/v for ground-relative) and temperature perturbation:
+    # radar velocity, RFD / outflow winds, cold pools and gust fronts
+    ("u", lambda g: g("uinterp"), "lin8", {"limit": 60.0, "deadband": 0.25}, 2),
+    ("v", lambda g: g("vinterp"), "lin8", {"limit": 60.0, "deadband": 0.25}, 2),
+    ("thpert", lambda g: g("thpert"), "lin8", {"limit": 15.0, "deadband": 0.1}, 2),
 ]
 FIELDS2D = [  # name, variable, encoding, params
     ("cref", "cref", "dbz8", {}),
     ("uh", "uh", "lin8", {"limit": 2000.0, "deadband": 25.0}),
     ("rainrate", "prate", "log8", {"qmin": 1e-5, "qmax": 0.05}),
+    # lowest model level at full resolution: surface winds (storm-relative) and cold pool
+    ("sfc_u", ("uinterp", 0), "lin8", {"limit": 60.0, "deadband": 0.25}),
+    ("sfc_v", ("vinterp", 0), "lin8", {"limit": 60.0, "deadband": 0.25}),
+    ("sfc_thpert", ("thpert", 0), "lin8", {"limit": 15.0, "deadband": 0.1}),
 ]
 
 
@@ -210,7 +220,9 @@ def main():
                     chunk, kept, tot = brick_chunk(encode(arr, enc, p), 128 if enc == "lin8" else 0)
                     kept_total += kept; bricks_total += tot
                     index.append((f.tell(), len(chunk))); f.write(chunk)
-                planes = [encode(downsample(g(var), s), enc, p).tobytes() for (_, var, enc, p) in FIELDS2D]
+                def plane(var):
+                    return g(var[0])[var[1]] if isinstance(var, tuple) else g(var)
+                planes = [encode(downsample(plane(var), s), enc, p).tobytes() for (_, var, enc, p) in FIELDS2D]
                 chunk = zlib.compress(b"".join(planes), 6)
                 index.append((f.tell(), len(chunk))); f.write(chunk)
             if k % 10 == 0 or k == len(items) - 1:
