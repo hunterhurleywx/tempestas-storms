@@ -14,6 +14,12 @@ on:
       max_parallel:
         description: "Max storms at once"
         default: "20"
+      skip:
+        description: "Comma-separated storm names to leave out"
+        default: ""
+      r2_prefix:
+        description: "Upload results to R2 under this prefix (empty = artifacts only)"
+        default: "library/batch1"
 
 permissions:
   contents: read
@@ -40,8 +46,9 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
           only = {s.strip() for s in "${{ inputs.only }}".split(",") if s.strip()}
+          skip = {s.strip() for s in "${{ inputs.skip }}".split(",") if s.strip()}
           rows = [l.strip() for l in open("${{ inputs.queue }}") if l.strip() and not l.startswith("#")]
-          rows = [r for r in rows if not only or r.split()[0] in only]
+          rows = [r for r in rows if (not only or r.split()[0] in only) and r.split()[0] not in skip]
           print("matrix=" + json.dumps(rows))
           PY
 
@@ -70,10 +77,39 @@ jobs:
         run: |
           chmod +x build/cm1.exe
           bash scripts/run_storm.sh "${{ matrix.storm }}" build out
+      - name: Upload to R2
+        if: success() && inputs.r2_prefix != ''
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          aws s3 sync "out/${{ steps.n.outputs.name }}" \
+            "s3://${{ secrets.R2_BUCKET }}/${{ inputs.r2_prefix }}/${{ steps.n.outputs.name }}" \
+            --endpoint-url "${{ secrets.R2_ENDPOINT }}" --only-show-errors
+          aws s3 ls "s3://${{ secrets.R2_BUCKET }}/${{ inputs.r2_prefix }}/${{ steps.n.outputs.name }}/" \
+            --endpoint-url "${{ secrets.R2_ENDPOINT }}" --summarize --recursive | tail -2
+      # Previews and stats only (small); the full trimmed netCDF lives in R2.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: storm-${{ steps.n.outputs.name }}
+          path: |
+            out/${{ steps.n.outputs.name }}/*.gif
+            out/${{ steps.n.outputs.name }}/*.png
+            out/${{ steps.n.outputs.name }}/*.csv
+            out/${{ steps.n.outputs.name }}/*.txt
+            out/${{ steps.n.outputs.name }}/FAILED
+            out/${{ steps.n.outputs.name }}/*.log
+            out/${{ steps.n.outputs.name }}/namelist.input
+            out/${{ steps.n.outputs.name }}/input_sounding
+          if-no-files-found: ignore
+          retention-days: 30
+      # Without R2, the full output comes back as an artifact instead.
+      - uses: actions/upload-artifact@v4
+        if: success() && inputs.r2_prefix == ''
+        with:
+          name: storm-full-${{ steps.n.outputs.name }}
           path: out/${{ steps.n.outputs.name }}
           retention-days: 14
           compression-level: 0

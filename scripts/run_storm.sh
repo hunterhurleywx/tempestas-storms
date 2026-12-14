@@ -36,7 +36,7 @@ with Dataset('$(printf 'cm1out_%06d.nc' $CHECK_FILE)') as nc: print(round(float(
     echo "sanity check at 30 min: max w = $W m/s"
     if python3 -c "import sys; sys.exit(0 if $W >= $MIN_W else 1)"; then :; else
       echo "NO STORM: max w $W < $MIN_W m/s at 30 min, stopping"; kill $PID; wait $PID
-      echo "no_storm w30=$W" > "$OUT/$NAME/FAILED"; exit 3
+      echo "no_storm w30=$W" > "$OUT/$NAME/FAILED"; cp cm1out.log "$OUT/$NAME/"; exit 3
     fi
   fi
 done
@@ -44,7 +44,7 @@ wait $PID; RC=$?
 WALL=$(( $(date +%s) - START ))
 FRAMES=$(ls cm1out_0*.nc 2>/dev/null | wc -l)
 echo "cm1 rc=$RC frames=$FRAMES wall=${WALL}s cores=$(nproc)"
-[ $RC -eq 0 ] && [ "$FRAMES" -ge 150 ] || { tail -30 cm1out.log; echo "cm1 rc=$RC frames=$FRAMES" > "$OUT/$NAME/FAILED"; exit 2; }
+[ $RC -eq 0 ] && [ "$FRAMES" -ge 150 ] || { tail -30 cm1out.log; echo "cm1 rc=$RC frames=$FRAMES" > "$OUT/$NAME/FAILED"; cp cm1out.log "$OUT/$NAME/"; exit 2; }
 
 # preview (GIF, key frames, per-minute stats)
 python3 "$REPO/scripts/cm1_preview.py" "$RUN" "$OUT/$NAME/$NAME" "$NAME" 3 || echo "preview failed"
