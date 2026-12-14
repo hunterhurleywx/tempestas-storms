@@ -19,6 +19,21 @@ sed -e 's/^\( *isnd *= *\)[0-9]*/\17/' \
     -e "s/^\( *irandp *= *\)[0-9]*/\1$RP/" \
     "$REPO/cm1/templates/$TPL.namelist" > "$RUN/namelist.input"
 
+KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qc,qr,qi,qs,qg,ncg,dbz,uinterp,vinterp,winterp,zvort,cref,uh,rain,prate,cpc,cph,sws,svs,sps,srs,sgs,sus,shs"
+NCDIR="$OUT/$NAME/nc"
+trim() {  # trim one raw frame into $NCDIR (keep game fields, deflate 5 + shuffle), then delete the raw file
+  local f=$1 vars
+  vars=$(ncdump -h "$f" | awk -v keep=",$KEEP," '/^\t[a-z].*\(/{split($2,a,"("); if (index(keep, ","a[1]",")) print a[1]}' | paste -sd, -)
+  nccopy -d5 -s -V "$vars" "$f" "$NCDIR/$f" && rm -f "$f"
+}
+trim_complete() {  # every frame except the newest one, which CM1 may still be writing
+  local files; files=$(ls cm1out_0*.nc 2>/dev/null | sort | head -n -1)
+  for f in $files; do trim "$f"; done
+}
+frame_path() {  # a frame, raw or already trimmed
+  [ -f "$1" ] && echo "$1" || echo "$NCDIR/$1"
+}
+
 cd "$RUN"
 export OMP_NUM_THREADS=$(nproc) OMP_STACKSIZE=512M
 ulimit -s unlimited
@@ -28,11 +43,12 @@ PID=$!
 checked=0
 while kill -0 $PID 2>/dev/null; do
   sleep 20
-  if [ $checked = 0 ] && [ -f "$(printf 'cm1out_%06d.nc' $((CHECK_FILE + 1)))" ]; then
+  trim_complete
+  if [ $checked = 0 ] && [ -f "$(frame_path "$(printf 'cm1out_%06d.nc' $((CHECK_FILE + 1)))")" ]; then
     checked=1
     W=$(python3 -c "
 from netCDF4 import Dataset; import numpy as np
-with Dataset('$(printf 'cm1out_%06d.nc' $CHECK_FILE)') as nc: print(round(float(np.max(nc['winterp'][0])),1))")
+with Dataset('$(frame_path "$(printf 'cm1out_%06d.nc' $((CHECK_FILE)))")') as nc: print(round(float(np.max(nc['winterp'][0])),1))")
     echo "sanity check at 30 min: max w = $W m/s"
     if python3 -c "import sys; sys.exit(0 if $W >= $MIN_W else 1)"; then :; else
       echo "NO STORM: max w $W < $MIN_W m/s at 30 min, stopping"; kill $PID; wait $PID
@@ -42,19 +58,14 @@ with Dataset('$(printf 'cm1out_%06d.nc' $CHECK_FILE)') as nc: print(round(float(
 done
 wait $PID; RC=$?
 WALL=$(( $(date +%s) - START ))
-FRAMES=$(ls cm1out_0*.nc 2>/dev/null | wc -l)
+for f in cm1out_0*.nc; do [ -f "$f" ] && trim "$f"; done   # the last frame(s)
+FRAMES=$(ls "$NCDIR"/cm1out_0*.nc 2>/dev/null | wc -l)
 echo "cm1 rc=$RC frames=$FRAMES wall=${WALL}s cores=$(nproc)"
 [ $RC -eq 0 ] && [ "$FRAMES" -ge 150 ] || { tail -30 cm1out.log; echo "cm1 rc=$RC frames=$FRAMES" > "$OUT/$NAME/FAILED"; cp cm1out.log "$OUT/$NAME/"; exit 2; }
 
 # preview (GIF, key frames, per-minute stats)
-python3 "$REPO/scripts/cm1_preview.py" "$RUN" "$OUT/$NAME/$NAME" "$NAME" 3 || echo "preview failed"
-
-# trim: keep only fields the game uses, deflate level 5 + shuffle; delete each raw file as we go
-KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qc,qr,qi,qs,qg,ncg,dbz,uinterp,vinterp,winterp,zvort,cref,uh,rain,prate,cpc,cph,sws,svs,sps,srs,sgs,sus,shs"
-for f in cm1out_0*.nc; do
-  vars=$(ncdump -h "$f" | awk -v keep=",$KEEP," '/^\t[a-z].*\(/{split($2,a,"("); if (index(keep, ","a[1]",")) print a[1]}' | paste -sd, -)
-  nccopy -d5 -s -V "$vars" "$f" "$OUT/$NAME/nc/$f" && rm -f "$f"
-done
+# preview from the trimmed frames (they keep every field the preview needs)
+python3 "$REPO/scripts/cm1_preview.py" "$NCDIR" "$OUT/$NAME/$NAME" "$NAME" 3 || echo "preview failed"
 cp namelist.input input_sounding cm1out.log "$OUT/$NAME/"
 cat > "$OUT/$NAME/meta.txt" <<EOF
 name=$NAME umove=$UM vmove=$VM nx=$NX ny=$NY template=$TPL irandp=$RP
