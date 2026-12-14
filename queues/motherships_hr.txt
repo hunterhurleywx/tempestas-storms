@@ -1,0 +1,15 @@
+mship_artichoke_mn_2026_hr 14.2 1.4 160 160 supercell_nudge_hr 0
+mship_bellefourche_sd_2025_hr 10.1 -8.5 160 160 supercell_nudge_hr 0
+mship_bigspring_tx_2016_hr 6.2 -1.0 160 160 supercell_nudge_hr 0
+mship_borger_tx_1982_hr 11.1 7.0 160 160 supercell_nudge_hr 0
+mship_bridgeport_tx_2026_hr 13.4 11.7 160 160 supercell_nudge_hr 0
+mship_canadian_tx_2002_hr 8.9 -1.0 160 160 supercell_nudge_hr 0
+mship_forgan_ok_2025_hr 3.4 -1.1 160 160 supercell_nudge_hr 0
+mship_haddam_ks_2026_hr 6.4 6.1 160 160 supercell_nudge_hr 0
+mship_henrietta_tx_2023_hr 11.7 0.1 160 160 supercell_nudge_hr 0
+mship_miami_tx_2025_hr 7.6 -4.0 160 160 supercell_nudge_hr 0
+mship_olive_mt_2025_hr 8.0 1.6 160 160 supercell_nudge_hr 0
+mship_pratt_ks_2023_hr -0.4 -4.3 160 160 supercell_nudge_hr 0
+mship_showlow_az_2026_hr 11.4 11.8 160 160 supercell_nudge_hr 0
+mship_stanton_ia_2022_hr 9.8 -1.0 160 160 supercell_nudge_hr 0
+mship_wildhorse_co_2023_hr 3.4 -0.2 160 160 supercell_nudge_hr 0
