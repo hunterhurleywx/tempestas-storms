@@ -79,3 +79,9 @@ jobs:
           path: packs/${{ matrix.storm }}_std.tstorm
           retention-days: 30
           compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pack-hd-${{ matrix.storm }}
+          path: packs/${{ matrix.storm }}_hd.tstorm
+          retention-days: 30
+          compression-level: 0
