@@ -83,10 +83,20 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
+          # R2 + AWS CLI >= 2.23: default CRC checksums on multipart uploads can fail with InvalidPart.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: |
-          aws s3 sync "out/${{ steps.n.outputs.name }}" \
-            "s3://${{ secrets.R2_BUCKET }}/${{ inputs.r2_prefix }}/${{ steps.n.outputs.name }}" \
-            --endpoint-url "${{ secrets.R2_ENDPOINT }}" --only-show-errors
+          # our files are 5-25 MB: upload each in a single PUT instead of multipart
+          aws configure set default.s3.multipart_threshold 256MB
+          aws configure set default.s3.multipart_chunksize 64MB
+          for attempt in 1 2 3; do
+            if aws s3 sync "out/${{ steps.n.outputs.name }}" \
+                 "s3://${{ secrets.R2_BUCKET }}/${{ inputs.r2_prefix }}/${{ steps.n.outputs.name }}" \
+                 --endpoint-url "${{ secrets.R2_ENDPOINT }}" --only-show-errors; then break; fi
+            echo "sync attempt $attempt had errors, retrying (only missing files are re-sent)"; sleep 10
+            [ $attempt = 3 ] && exit 1
+          done
           aws s3 ls "s3://${{ secrets.R2_BUCKET }}/${{ inputs.r2_prefix }}/${{ steps.n.outputs.name }}/" \
             --endpoint-url "${{ secrets.R2_ENDPOINT }}" --summarize --recursive | tail -2
       # Previews and stats only (small); the full trimmed netCDF lives in R2.
