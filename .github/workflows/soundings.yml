@@ -1,0 +1,51 @@
+name: soundings
+
+# Pull RAP 13 km point soundings (pre-storm hours) for a case list, e.g. the baseline-tier days.
+# No CM1. Output: .snd files as artifacts (one per chunk).
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "Case CSV in the repo (day, sounding_utc, lat, lon, ...)"
+        default: "cases/subsevere_candidates.csv"
+      offsets:
+        description: "Hours relative to the pre-storm hour"
+        default: "-1,0,1"
+      only:
+        description: "Only the first N cases (0 = all)"
+        default: "0"
+      chunks:
+        description: "Parallel jobs"
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      k: ${{ steps.m.outputs.k }}
+    steps:
+      - id: m
+        run: python3 -c "import json; print('k=' + json.dumps(list(range(int('${{ inputs.chunks }}')))))" >> "$GITHUB_OUTPUT"
+
+  pull:
+    needs: matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        k: ${{ fromJSON(needs.matrix.outputs.k) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pygrib numpy
+      - run: |
+          ONLY=""; [ "${{ inputs.only }}" != "0" ] && ONLY="--only=${{ inputs.only }}"
+          python3 scripts/rap_soundings.py "${{ inputs.cases }}" out --offsets=${{ inputs.offsets }} $ONLY --chunk=${{ matrix.k }}/${{ inputs.chunks }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: soundings-${{ matrix.k }}
+          path: out/
+          if-no-files-found: warn
