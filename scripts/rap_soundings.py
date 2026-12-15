@@ -183,8 +183,14 @@ def main():
         t0 = datetime.strptime(c["sounding_utc"], "%Y%m%d_%H")
         la, lo = float(c["lat"]), float(c["lon"])
         h0 = Hour.get(t0, tmp)
+        if not h0.ok:                                   # archive gap: pick the inflow point from a neighbouring hour
+            for alt in (t0 - timedelta(hours=1), t0 + timedelta(hours=1)):
+                h0 = Hour.get(alt, tmp)
+                if h0.ok:
+                    log.write(f"{c['day']}\t{t0:%Y%m%d_%H}\tmain hour missing, inflow point from {alt:%H}z\n")
+                    break
         if not h0.ok:
-            log.write(f"{c['day']}\t{t0:%Y%m%d_%H}\tMISSING main hour\n")
+            log.write(f"{c['day']}\t{t0:%Y%m%d_%H}\tMISSING main and neighbours\n")
             bad += 3
             continue
         p_rep, _ = h0.profile(la, lo)
