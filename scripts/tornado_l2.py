@@ -148,6 +148,8 @@ def hhwx_velocity(radar, vs, site_id):
     radar.fields["velocity"]["data"][sl] = np.ma.masked_invalid(v * MPH)
     return tag
 HIRES = os.environ.get("L2_HIRES") == "1"            # zoomable review frames instead of strips/GIFs
+ZOOM = os.environ.get("L2_ZOOM") == "1"              # 4-row strips: context refl/vel (150 km) + close-up refl/vel (50 km)
+ZOOM_HALF = 25.0
 HALF_KM = 100.0 if HIRES else 75.0
 WIN_BACK, WIN_FWD = (30, 10) if HIRES else (21, 6)    # minutes around the tornado start
 
@@ -218,16 +220,27 @@ def cmap(name):
     return "turbo" if name == "NWSRef" else "RdBu_r"
 
 
-def panel(ax, radar, sw, field, site, p0, p1, title):
+def mark(ax, x0, y0, x1, y1, half):
+    """open crosshair: 4 ticks pointing at the start from GAP..GAP+TICK km (centre left clear); dashed track from the gap"""
+    gap, tick = max(0.07 * half, 2.5), max(0.07 * half, 2.5)
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        ax.plot([x0 + dx * gap, x0 + dx * (gap + tick)], [y0 + dy * gap, y0 + dy * (gap + tick)], color="white", lw=1.6)
+    L = math.hypot(x1 - x0, y1 - y0)
+    if L > gap * 1.5:
+        ux, uy = (x1 - x0) / L, (y1 - y0) / L
+        ax.plot([x0 + ux * gap * 1.5, x1], [y0 + uy * gap * 1.5, y1], color="white", lw=1.0, ls=(0, (4, 3)), alpha=0.85)
+
+
+def panel(ax, radar, sw, field, site, p0, p1, title, half=None):
+    half = half or HALF_KM
     d = pyart.graph.RadarDisplay(radar)
     cm, lo, hi = REF_CMAP if field == "reflectivity" else VEL_CMAP
     d.plot_ppi(field, sw, ax=ax, vmin=lo, vmax=hi, cmap=cm, colorbar_flag=False, title_flag=False, axislabels_flag=False)
     x0, y0 = xy(site, p0)
     x1, y1 = xy(site, p1)
-    ax.plot([x0, x1], [y0, y1], color="white", lw=1.6)
-    ax.plot([x0], [y0], marker="o", ms=11, mfc="none", mec="white", mew=2)
-    ax.set_xlim(x0 - HALF_KM, x0 + HALF_KM)
-    ax.set_ylim(y0 - HALF_KM, y0 + HALF_KM)
+    mark(ax, x0, y0, x1, y1, half)
+    ax.set_xlim(x0 - half, x0 + half)
+    ax.set_ylim(y0 - half, y0 + half)
     ax.set_xticks([])
     ax.set_yticks([])
     ax.set_facecolor("#111")
@@ -349,7 +362,7 @@ def main():
         head = f"EF{r['ef']} #{r['n']}  {r['first_utc']}Z {r.get('state', '')}  {site['id']} ({dist:.0f} km)"
         # loop
         gif = []
-        for t, radar, rs, vs, vt in frames:
+        for t, radar, rs, vs, vt in ([] if ZOOM else frames):
             fig, axs = plt.subplots(1, 2, figsize=(7.2, 3.9), dpi=80, facecolor="#111")
             dt = int((t - t0).total_seconds() // 60)
             panel(axs[0], radar, rs, "reflectivity", sll, p0, p1, f"{t:%H:%M}Z ({dt:+d} min) reflectivity")
@@ -362,7 +375,8 @@ def main():
             fig.savefig(buf, format="png", facecolor="#111")
             plt.close(fig)
             gif.append(Image.open(io.BytesIO(buf.getvalue())).convert("P", palette=Image.ADAPTIVE, colors=128))
-        gif[0].save(os.path.join(outd, "loop", tag + ".gif"), save_all=True, append_images=gif[1:], duration=700, loop=0)
+        if gif:
+            gif[0].save(os.path.join(outd, "loop", tag + ".gif"), save_all=True, append_images=gif[1:], duration=700, loop=0)
         # strip: 3 times
         want = [t0 - timedelta(minutes=15), t0 - timedelta(minutes=7), t0]
         pick = []
@@ -370,14 +384,27 @@ def main():
             f = min(frames, key=lambda f: abs((f[0] - w).total_seconds()))
             if f not in pick:
                 pick.append(f)
-        fig, axs = plt.subplots(2, len(pick), figsize=(3.3 * len(pick), 6.8), dpi=80, facecolor="#111", squeeze=False)
-        for j, (t, radar, rs, vs, vt) in enumerate(pick):
-            dt = int((t - t0).total_seconds() // 60)
-            panel(axs[0][j], radar, rs, "reflectivity", sll, p0, p1, f"{t:%H:%M}Z ({dt:+d}) refl")
-            if vs is not None:
-                panel(axs[1][j], radar, vs, "velocity", sll, p0, p1, f"{t:%H:%M}Z vel mph ({vt})")
-            else:
-                axs[1][j].axis("off")
+        if ZOOM:
+            fig, axs = plt.subplots(4, len(pick), figsize=(3.6 * len(pick), 14.6), dpi=100, facecolor="#111", squeeze=False)
+            for j, (t, radar, rs, vs, vt) in enumerate(pick):
+                dt = int((t - t0).total_seconds() // 60)
+                panel(axs[0][j], radar, rs, "reflectivity", sll, p0, p1, f"{t:%H:%M}Z ({dt:+d}) refl 150 km")
+                panel(axs[2][j], radar, rs, "reflectivity", sll, p0, p1, f"{t:%H:%M}Z refl CLOSE-UP 50 km", ZOOM_HALF)
+                if vs is not None:
+                    panel(axs[1][j], radar, vs, "velocity", sll, p0, p1, f"{t:%H:%M}Z vel mph ({vt}) 150 km")
+                    panel(axs[3][j], radar, vs, "velocity", sll, p0, p1, f"{t:%H:%M}Z vel CLOSE-UP 50 km", ZOOM_HALF)
+                else:
+                    axs[1][j].axis("off")
+                    axs[3][j].axis("off")
+        else:
+            fig, axs = plt.subplots(2, len(pick), figsize=(3.3 * len(pick), 6.8), dpi=80, facecolor="#111", squeeze=False)
+            for j, (t, radar, rs, vs, vt) in enumerate(pick):
+                dt = int((t - t0).total_seconds() // 60)
+                panel(axs[0][j], radar, rs, "reflectivity", sll, p0, p1, f"{t:%H:%M}Z ({dt:+d}) refl")
+                if vs is not None:
+                    panel(axs[1][j], radar, vs, "velocity", sll, p0, p1, f"{t:%H:%M}Z vel mph ({vt})")
+                else:
+                    axs[1][j].axis("off")
         fig.suptitle(head, color="white", fontsize=11)
         fig.savefig(os.path.join(outd, "strip", tag + ".png"), facecolor="#111")
         plt.close(fig)
