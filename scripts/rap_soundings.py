@@ -216,7 +216,7 @@ def main():
                 bad += 1
                 continue
             prof, pt = h.profile(pla, plo)
-            name = f"{c['day'].replace('-', '')}_{c.get('state', 'xx').lower()}_{OFFSETS[o]}"
+            name = (c.get('name') or f"{c['day'].replace('-', '')}_{c.get('state', 'xx').lower()}") + f"_{OFFSETS[o]}"
             write(os.path.join(outd, name + ".snd"), name, c, t, o, prof, pt, h.src, info)
             log.write(f"{c['day']}\t{t:%Y%m%d_%H}\tOK\t{OFFSETS[o]}\t{len(prof)} levels\t{h.src.split('/')[2]}\t{info}\n")
             ok += 1
