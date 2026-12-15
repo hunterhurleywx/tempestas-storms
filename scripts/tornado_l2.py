@@ -267,6 +267,9 @@ def main():
             raw = get(f"{BUCKET}/{key}")
             if raw is None:
                 continue
+            if raw[:2] == b"\x1f\x8b":                    # older volumes are gzip-wrapped (.gz)
+                import gzip
+                raw = gzip.decompress(raw)
             try:
                 radar = pyart.io.read_nexrad_archive(io.BytesIO(raw))
             except Exception as e:
