@@ -1,0 +1,39 @@
+name: tornado_mode
+
+# Storm mode at tornado time from Iowa State's national reflectivity mosaic (scripts/tornado_mode.py). Crops + mode.csv.
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        default: "cases/tornado_mode_check.csv"
+      chunks:
+        default: "4"
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      k: ${{ steps.m.outputs.k }}
+    steps:
+      - id: m
+        run: python3 -c "import json; print('k=' + json.dumps(list(range(int('${{ inputs.chunks }}')))))" >> "$GITHUB_OUTPUT"
+
+  mode:
+    needs: matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        k: ${{ fromJSON(needs.matrix.outputs.k) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet numpy scipy pillow
+      - run: python3 scripts/tornado_mode.py "${{ inputs.cases }}" out --chunk=${{ matrix.k }}/${{ inputs.chunks }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mode-${{ matrix.k }}
+          path: out/
