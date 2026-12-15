@@ -8,6 +8,9 @@ on:
         default: "cases/tornado_l2_review.csv"
       chunks:
         default: "8"
+      hires:
+        description: "1 = zoomable 1200 px WebP frames for the review viewer"
+        default: "0"
 
 permissions:
   contents: read
@@ -32,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install --quiet arm_pyart matplotlib pillow numpy metpy
-      - run: python3 scripts/tornado_l2.py "${{ inputs.cases }}" cases/nexrad_sites.json out --chunk=${{ matrix.k }}/${{ inputs.chunks }}
+      - run: L2_HIRES=${{ inputs.hires }} python3 scripts/tornado_l2.py "${{ inputs.cases }}" cases/nexrad_sites.json out --chunk=${{ matrix.k }}/${{ inputs.chunks }}
       - uses: actions/upload-artifact@v4
         with:
           name: l2-${{ matrix.k }}

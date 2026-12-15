@@ -147,7 +147,9 @@ def hhwx_velocity(radar, vs, site_id):
             tag += "+" + n0g if n0g else ""
     radar.fields["velocity"]["data"][sl] = np.ma.masked_invalid(v * MPH)
     return tag
-HALF_KM = 75.0
+HIRES = os.environ.get("L2_HIRES") == "1"            # zoomable review frames instead of strips/GIFs
+HALF_KM = 100.0 if HIRES else 75.0
+WIN_BACK, WIN_FWD = (30, 10) if HIRES else (21, 6)    # minutes around the tornado start
 
 
 def km(a, b):
@@ -167,7 +169,7 @@ def get(url, tries=3):
 
 def volumes(site, t0):
     out = []
-    for day in {(t0 - timedelta(minutes=25)).date(), (t0 + timedelta(minutes=10)).date()}:
+    for day in {(t0 - timedelta(minutes=WIN_BACK + 4)).date(), (t0 + timedelta(minutes=WIN_FWD + 4)).date()}:
         pre = f"{day:%Y/%m/%d}/{site}/"
         token = ""
         while True:
@@ -180,7 +182,7 @@ def volumes(site, t0):
                 if not m or key.endswith("_MDM") or key.endswith(".tar"):
                     continue
                 t = datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
-                if t0 - timedelta(minutes=21) <= t <= t0 + timedelta(minutes=6):
+                if t0 - timedelta(minutes=WIN_BACK) <= t <= t0 + timedelta(minutes=WIN_FWD):
                     out.append((t, key))
             m = re.search(r"<NextContinuationToken>([^<]+)</NextContinuationToken>", s)
             if not m:
@@ -229,7 +231,59 @@ def panel(ax, radar, sw, field, site, p0, p1, title):
     ax.set_xticks([])
     ax.set_yticks([])
     ax.set_facecolor("#111")
-    ax.set_title(title, fontsize=9, color="white")
+    if title:
+        ax.set_title(title, fontsize=9, color="white")
+
+
+def hires_case(r, tag, t0, p0, p1, site, sll, vols, outd, log):
+    """1200 px reflectivity + velocity panels per volume (WebP) + meta.json, for the zoomable review viewer"""
+    d = os.path.join(outd, "frames", tag)
+    os.makedirs(d, exist_ok=True)
+    meta = {"tag": tag, "ef": int(r["ef"]), "n": int(r["n"]), "utc": r["first_utc"], "state": r.get("state", ""),
+            "path_mi": float(r.get("path_mi") or 0), "site": site["id"], "dist_km": round(km(sll, p0)),
+            "half_km": HALF_KM, "frames": []}
+    for i, (t, key) in enumerate(vols):
+        raw = get(f"{BUCKET}/{key}")
+        if raw is None:
+            continue
+        if raw[:2] == b"\x1f\x8b":
+            import gzip
+            raw = gzip.decompress(raw)
+        try:
+            radar = pyart.io.read_nexrad_archive(io.BytesIO(raw))
+        except Exception as e:
+            log.write(f"{tag}\t{key}\tREAD {e}\n")
+            continue
+        rs, vs = sweeps(radar)
+        if rs is None:
+            continue
+        vt = ""
+        if vs is not None:
+            try:
+                vt = hhwx_velocity(radar, vs, site["id"])
+            except Exception as e:
+                log.write(f"{tag}\t{key}\tVEL {e}\n")
+        names = {}
+        for field, sw in (("reflectivity", rs), ("velocity", vs)):
+            if sw is None:
+                continue
+            fig = plt.figure(figsize=(8, 8), dpi=150, facecolor="#111")
+            ax = fig.add_axes([0, 0, 1, 1])
+            panel(ax, radar, sw, field, sll, p0, p1, "")
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", facecolor="#111")
+            plt.close(fig)
+            fn = f"{len(meta['frames']):02d}_{'ref' if field == 'reflectivity' else 'vel'}.webp"
+            Image.open(io.BytesIO(buf.getvalue())).convert("RGB").save(os.path.join(d, fn), "WEBP", quality=80, method=4)
+            names[field] = fn
+        meta["frames"].append({"utc": t.strftime("%H:%M:%S"), "dt_min": round((t - t0).total_seconds() / 60, 1),
+                               "elev_ref": float(radar.fixed_angle["data"][rs]),
+                               "elev_vel": float(radar.fixed_angle["data"][vs]) if vs is not None else None,
+                               "vel": vt, "ref_img": names.get("reflectivity"), "vel_img": names.get("velocity")})
+        del radar
+    json.dump(meta, open(os.path.join(d, "meta.json"), "w"), indent=1)
+    log.write(f"{tag}\tOK\t{site['id']}\t{meta['dist_km']} km\t{len(meta['frames'])} volumes (hires)\n")
+    print(tag, site["id"], meta["dist_km"], "km", len(meta["frames"]), "volumes (hires)", flush=True)
 
 
 def main():
@@ -262,6 +316,9 @@ def main():
             print(tag, "no volumes", flush=True)
             continue
         sll = (site["lat"], site["lon"])
+        if HIRES:
+            hires_case(r, tag, t0, p0, p1, site, sll, vols, outd, log)
+            continue
         frames = []
         for t, key in vols:
             raw = get(f"{BUCKET}/{key}")
