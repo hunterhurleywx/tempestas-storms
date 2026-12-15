@@ -31,7 +31,7 @@ jobs:
         k: ${{ fromJSON(needs.matrix.outputs.k) }}
     steps:
       - uses: actions/checkout@v4
-      - run: pip install --quiet arm_pyart matplotlib pillow numpy
+      - run: pip install --quiet arm_pyart matplotlib pillow numpy metpy
       - run: python3 scripts/tornado_l2.py "${{ inputs.cases }}" cases/nexrad_sites.json out --chunk=${{ matrix.k }}/${{ inputs.chunks }}
       - uses: actions/upload-artifact@v4
         with:
