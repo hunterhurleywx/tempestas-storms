@@ -82,13 +82,20 @@ def xy(site, ll):
     return (ll[1] - site[1]) * 111.2 * c, (ll[0] - site[0]) * 111.2
 
 
+def cmap(name):
+    for n in (name, "pyart_" + name):
+        if n in matplotlib.colormaps:
+            return n
+    return "turbo" if name == "NWSRef" else "RdBu_r"
+
+
 def panel(ax, radar, sw, field, site, p0, p1, title):
     d = pyart.graph.RadarDisplay(radar)
     if field == "reflectivity":
-        d.plot_ppi(field, sw, ax=ax, vmin=-10, vmax=75, cmap="pyart_NWSRef", colorbar_flag=False, title_flag=False,
+        d.plot_ppi(field, sw, ax=ax, vmin=-10, vmax=75, cmap=cmap("NWSRef"), colorbar_flag=False, title_flag=False,
                    axislabels_flag=False)
     else:
-        d.plot_ppi(field, sw, ax=ax, vmin=-35, vmax=35, cmap="pyart_NWSVel", colorbar_flag=False, title_flag=False,
+        d.plot_ppi(field, sw, ax=ax, vmin=-35, vmax=35, cmap=cmap("NWSVel"), colorbar_flag=False, title_flag=False,
                    axislabels_flag=False)
     x0, y0 = xy(site, p0)
     x1, y1 = xy(site, p1)
