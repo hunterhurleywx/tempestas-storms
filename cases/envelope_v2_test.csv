@@ -1,0 +1,3 @@
+name,day,first_utc,sounding_utc,lat,lon,state,kind,max_hail_in,max_gust_mph
+ef4_402,2012-03-02,2012-03-02 19:50,20120302_19,38.432,-86.189,IN,tornado EF4,,
+ef4_14,2024-05-21,2024-05-21 19:59,20240521_19,40.9,-94.928,IA,tornado EF4,,

@@ -24,6 +24,8 @@ LOV, LATIN = -95.0, 25.0
 CONE = math.sin(math.radians(LATIN))
 RINGS_KM, N_AZ = (25.0, 37.5, 50.0), 16
 OFFSETS = {-1: "m2h", 0: "main", 1: "report"}
+if os.environ.get("SND_OFFSETS"):                     # e.g. SND_OFFSETS=0 -> main hour only
+    OFFSETS = {int(o): OFFSETS[int(o)] for o in os.environ["SND_OFFSETS"].split(",")}
 
 
 def urls(t):
@@ -72,9 +74,25 @@ class Hour:
         g = pygrib.open(path)
         self.lats, self.lons = g.message(1).latlons()
         self.lons = np.where(self.lons > 180, self.lons - 360, self.lons)
-        self.iso, self.sfc, self.rel = {}, {}, False
+        self.iso, self.sfc, self.rel, self.x80, self.ext = {}, {}, False, {}, {}
         for m in g:
             sn, lt, lv = m.shortName, m.typeOfLevel, m.level
+            nm = (m.name or "").lower()
+            try:
+                if lt == "heightAboveGround" and lv == 80 and sn in ("t", "q", "pres", "u", "v"):
+                    self.x80[sn] = m.values
+                elif "helicity" in nm and lt == "heightAboveGroundLayer":
+                    self.ext["hlcy%02d" % (int(m.topLevel) // 1000)] = m.values
+                elif "storm motion" in nm and "u-component" in nm:
+                    self.ext["ustm"] = m.values
+                elif "storm motion" in nm and "v-component" in nm:
+                    self.ext["vstm"] = m.values
+                elif lt == "isothermZero" and sn in ("gh", "hgt", "z"):
+                    self.ext["fzl_msl"] = m.values
+                elif "precipitable water" in nm:
+                    self.ext["pwat"] = m.values
+            except Exception:
+                pass
             if lt == "isobaricInhPa" and sn in ("t", "r", "u", "v", "gh"):
                 self.iso.setdefault(lv, {})[sn] = m.values
                 if sn == "u":
@@ -103,13 +121,35 @@ class Hour:
         ps = self.sfc["sp"][j, i] / 100.0
         rows = [(ps, self.sfc["orog"][j, i], self.sfc["2t"][j, i] - 273.15, self.sfc["2d"][j, i] - 273.15,
                  *R(self.sfc["10u"][j, i], self.sfc["10v"][j, i]))]
+        if len(self.x80) == 5:                          # model 80 m level: better near-ground shear / helicity
+            p80, t80 = self.x80["pres"][j, i] / 100.0, self.x80["t"][j, i] - 273.15
+            q = self.x80["q"][j, i]
+            e = max(q * p80 / (0.622 + 0.378 * q), 1e-3)
+            td80 = 243.5 * math.log(e / 6.112) / (17.67 - math.log(e / 6.112))
+            if p80 < ps - 0.5:
+                rows.append((p80, self.sfc["orog"][j, i] + 80.0, t80, min(td80, t80), *R(self.x80["u"][j, i], self.x80["v"][j, i])))
         for p in self.levs:
-            if p >= ps - 1:
+            if p >= ps - 1 or (len(rows) > 1 and p >= rows[-1][0] - 1):
                 continue
             L = self.iso[p]
             t = L["t"][j, i] - 273.15
             rows.append((float(p), L["gh"][j, i], t, td_from_rh(t, L["r"][j, i]), *R(L["u"][j, i], L["v"][j, i])))
         return np.array(rows, dtype=float), (float(self.lats[j, i]), float(self.lons[j, i]))
+
+    def extras(self, la, lo):
+        """model-computed fields at the point: 0-1/0-3 km helicity, storm motion (earth-relative), 0C height AGL, PW"""
+        j, i = self.ij(la, lo)
+        ca, sa = self.rot(lo)
+        out = {}
+        for k in ("hlcy01", "hlcy03", "pwat"):
+            if k in self.ext:
+                out[k] = round(float(self.ext[k][j, i]), 1)
+        if "ustm" in self.ext and "vstm" in self.ext:
+            u, v = self.ext["ustm"][j, i], self.ext["vstm"][j, i]
+            out["ustm"], out["vstm"] = round(float(ca * u + sa * v), 2), round(float(-sa * u + ca * v), 2)
+        if "fzl_msl" in self.ext:
+            out["fzl_agl"] = round(float(self.ext["fzl_msl"][j, i] - self.sfc["orog"][j, i]))
+        return out
 
     def theta_e_sfc(self, la, lo):
         j, i = self.ij(la, lo)
@@ -152,11 +192,13 @@ def ring(la, lo):
             yield (la + r * math.cos(az) / 111.2, lo + r * math.sin(az) / (111.2 * math.cos(math.radians(la))), r, az)
 
 
-def write(path, name, c, t, o, prof, pt, src, info):
+def write(path, name, c, t, o, prof, pt, src, info, ext=None):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"# day: {c['day']}\n# valid: {t:%Y%m%d_%H}00 UTC ({OFFSETS[o]}: offset {o:+d} h from the pre-storm hour)\n")
         f.write(f"# first report: {c.get('first_utc', '')} at {c['lat']}, {c['lon']}\n# point: {pt[0]:.3f}, {pt[1]:.3f} ({info})\n")
         f.write(f"# kind: {c.get('kind', '')}  max_hail_in: {c.get('max_hail_in', '')}  max_gust_mph: {c.get('max_gust_mph', '')}\n")
+        if ext:
+            f.write("# rapx: " + "; ".join(f"{k}={v}" for k, v in ext.items()) + "\n")
         f.write(f"# source: {src}\nname {name}\nlevels\n")
         for r in prof:
             f.write("{:.3f} {:.2f} {:.3f} {:.3f} {:.3f} {:.3f}\n".format(*r))
@@ -220,7 +262,7 @@ def main():
                 continue
             prof, pt = h.profile(pla, plo)
             name = (c.get('name') or f"{c['day'].replace('-', '')}_{c.get('state', 'xx').lower()}") + f"_{OFFSETS[o]}"
-            write(os.path.join(outd, name + ".snd"), name, c, t, o, prof, pt, h.src, info)
+            write(os.path.join(outd, name + ".snd"), name, c, t, o, prof, pt, h.src, info, h.extras(pla, plo))
             log.write(f"{c['day']}\t{t:%Y%m%d_%H}\tOK\t{OFFSETS[o]}\t{len(prof)} levels\t{h.src.split('/')[2]}\t{info}\n")
             ok += 1
         print(f"{c['day']} {c.get('state', '')}: inflow {r:.0f} km @ {math.degrees(az):.0f} deg, "

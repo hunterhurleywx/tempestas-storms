@@ -14,6 +14,9 @@ on:
       chunks:
         description: "Parallel jobs"
         default: "5"
+      offsets:
+        description: "Hours to write: -1,0,1 (default) or 0 = main pre-storm hour only"
+        default: "-1,0,1"
 
 permissions:
   contents: read
@@ -40,7 +43,7 @@ jobs:
       - run: pip install --quiet pygrib numpy
       - run: |
           ONLY=""; [ "${{ inputs.only }}" != "0" ] && ONLY="--only=${{ inputs.only }}"
-          python3 scripts/rap_soundings.py "${{ inputs.cases }}" out $ONLY --chunk=${{ matrix.k }}/${{ inputs.chunks }}
+          SND_OFFSETS=${{ inputs.offsets }} python3 scripts/rap_soundings.py "${{ inputs.cases }}" out $ONLY --chunk=${{ matrix.k }}/${{ inputs.chunks }}
       - uses: actions/upload-artifact@v4
         with:
           name: soundings-${{ matrix.k }}
