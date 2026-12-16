@@ -76,7 +76,10 @@ def downsample(a, s):
 
 
 FIELDS3D = [  # name, builder(nc)->array, encoding, params, resolution stride (1 = full, 2 = half)
-    ("cloud", lambda g: g("qc") + g("qi") + g("qs"), "log8", {"qmin": 5e-6, "qmax": 2e-2}, 1),
+    # cloud = droplets + cloud ice only. Snow is falling precipitation (mm-sized flakes, ~20x less light blocked per
+    # kg than cloud ice): kept separate so the renderer can draw it as see-through fall streaks, not solid cloud
+    ("cloud", lambda g: g("qc") + g("qi"), "log8", {"qmin": 5e-6, "qmax": 2e-2}, 1),
+    ("snow", lambda g: g("qs"), "log8", {"qmin": 5e-6, "qmax": 2e-2}, 1),
     ("rain", lambda g: g("qr"), "log8", {"qmin": 1e-5, "qmax": 2e-2}, 1),
     ("hail", lambda g: g("qg"), "log8", {"qmin": 2e-5, "qmax": 2e-2}, 1),
     ("w", lambda g: g("winterp"), "lin8", {"limit": 60.0, "deadband": 1.0}, 2),
