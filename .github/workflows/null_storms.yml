@@ -1,0 +1,40 @@
+name: null_storms
+
+# Real storm cores in the Tempestas region on random afternoons (IEM n0q mosaic), for the envelope null-storm sample.
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        default: "500"
+      seed:
+        default: "7"
+      chunks:
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      k: ${{ steps.m.outputs.k }}
+    steps:
+      - id: m
+        run: python3 -c "import json; print('k=' + json.dumps(list(range(int('${{ inputs.chunks }}')))))" >> "$GITHUB_OUTPUT"
+  find:
+    needs: matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        k: ${{ fromJSON(needs.matrix.outputs.k) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet numpy scipy pillow
+      - run: python3 scripts/null_storms.py out_${{ matrix.k }}.csv ${{ inputs.n }} ${{ inputs.seed }} --chunk=${{ matrix.k }}/${{ inputs.chunks }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: null-${{ matrix.k }}
+          path: out_${{ matrix.k }}.csv
