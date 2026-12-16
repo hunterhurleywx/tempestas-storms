@@ -31,6 +31,9 @@ def urls(t):
     yield f"https://noaa-rap-pds.s3.amazonaws.com/rap.{d}/rap.t{h}z.awp130pgrbf00.grib2"
     for m in ("model-rap130anl", "model-rap130anl-old"):
         yield f"https://www.ncei.noaa.gov/thredds/fileServer/{m}/{ym}/{d}/rap_130_{d}_{h}00_000.grb2"
+    # before RAP (May 2012): RUC 13 km analyses, same grid 130 (GRIB2 from 2012-02-10, GRIB1 before)
+    for ext in ("grb2", "grb"):
+        yield f"https://www.ncei.noaa.gov/thredds/fileServer/model-ruc130anl/{ym}/{d}/ruc2anl_130_{d}_{h}00_000.{ext}"
 
 
 class Hour:
