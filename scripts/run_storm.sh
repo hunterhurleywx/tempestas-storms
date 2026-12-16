@@ -19,7 +19,7 @@ sed -e 's/^\( *isnd *= *\)[0-9]*/\17/' \
     -e "s/^\( *irandp *= *\)[0-9]*/\1$RP/" \
     "$REPO/cm1/templates/$TPL.namelist" > "$RUN/namelist.input"
 
-KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qc,qr,qi,qs,qg,ncg,dbz,uinterp,vinterp,winterp,zvort,cref,uh,rain,prate,cpc,cph,sws,svs,sps,srs,sgs,sus,shs"
+KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qc,qr,qi,qs,qg,nci,ncs,ncr,ncg,dbz,uinterp,vinterp,winterp,zvort,cref,uh,rain,prate,cpc,cph,sws,svs,sps,srs,sgs,sus,shs"
 NCDIR="$OUT/$NAME/nc"
 trim() {  # trim one raw frame into $NCDIR (keep game fields, deflate 5 + shuffle), then delete the raw file
   local f=$1 vars

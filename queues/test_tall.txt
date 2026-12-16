@@ -1,0 +1,1 @@
+hail_wildorado_tx_2026_tall 3.2 -3.4 240 240 supercell_nudge_tall 0
