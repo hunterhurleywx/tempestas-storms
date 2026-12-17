@@ -25,6 +25,7 @@ import os
 import struct
 import sys
 import zlib
+import lzma
 
 import numpy as np
 from netCDF4 import Dataset
@@ -52,6 +53,15 @@ def dbz8(d):
     return v
 
 
+CODEC = "xz"   # chunk codec: "xz" (~20% smaller; mod reads it since 2026-12-17) or "zlib"
+
+
+def compress(data):
+    if CODEC == "xz":
+        return lzma.compress(data, format=lzma.FORMAT_XZ, preset=6)
+    return zlib.compress(data, 6)
+
+
 def brick_chunk(v, empty):
     nz, ny, nx = v.shape
     v = np.pad(v, ((0, (-nz) % B), (0, (-ny) % B), (0, (-nx) % B)), constant_values=empty)
@@ -59,7 +69,7 @@ def brick_chunk(v, empty):
     blocks = v.reshape(bz, B, by, B, bx, B).transpose(0, 2, 4, 1, 3, 5).reshape(bz * by * bx, B, B, B)
     keep = ~(blocks == empty).reshape(len(blocks), -1).all(axis=1)
     mask = np.packbits(keep, bitorder="little").tobytes()
-    return zlib.compress(mask + blocks[keep].tobytes(), 6), int(keep.sum()), len(keep)
+    return compress(mask + blocks[keep].tobytes()), int(keep.sum()), len(keep)
 
 
 def pool_ceil(a, s):
@@ -172,8 +182,11 @@ def main():
     ap.add_argument("--every", type=int, default=1, help="keep every Nth minute")
     ap.add_argument("--grid-stride", type=int, default=1, help="average-pool the grid by this factor")
     ap.add_argument("--max-frames", type=int, default=0)
+    ap.add_argument("--codec", default="xz", choices=["xz", "zlib"], help="chunk compression")
     ap.add_argument("--fingerprint-from", default="src/main/resources/assets/tempestas/storms/library_index.tsv")
     a = ap.parse_args()
+    global CODEC
+    CODEC = a.codec
 
     fr = Frames(a.src)
     items = fr.items[::a.every]
@@ -196,6 +209,7 @@ def main():
            "grid.nx": nx, "grid.ny": ny, "grid.nz": nz, "grid.dx_m": f"{dx:.1f}", "grid.dz_m": f"{dz:.1f}",
            "grid.z0_m": f"{dz / 2:.1f}", "motion.u": f"{umove:.3f}", "motion.v": f"{vmove:.3f}",
            "brick": B, "frames.count": len(items), "fields3d.count": len(FIELDS3D), "fields2d.count": len(FIELDS2D)}
+    hdr["chunk.codec"] = CODEC
     for i, (n, _, enc, p, st) in enumerate(FIELDS3D):
         hdr[f"f3.{i}.name"] = n; hdr[f"f3.{i}.encoding"] = enc; hdr[f"f3.{i}.stride"] = st
         hdr[f"f3.{i}.empty"] = 128 if enc == "lin8" else 0
@@ -238,7 +252,7 @@ def main():
                 def plane(var):
                     return g(var[0])[var[1]] if isinstance(var, tuple) else g(var)
                 planes = [encode(downsample(plane(var), s), enc, p).tobytes() for (_, var, enc, p) in FIELDS2D]
-                chunk = zlib.compress(b"".join(planes), 6)
+                chunk = compress(b"".join(planes))
                 index.append((f.tell(), len(chunk))); f.write(chunk)
             if k % 10 == 0 or k == len(items) - 1:
                 print(f"  frame {k + 1}/{len(items)} (t={minutes[-1]} min)  {f.tell() / 1e6:.1f} MB", flush=True)
