@@ -62,6 +62,14 @@ def brick_chunk(v, empty):
     return zlib.compress(mask + blocks[keep].tobytes(), 6), int(keep.sum()), len(keep)
 
 
+def pool_ceil(a, s):
+    """Average-pool a 3-D field by s in every axis to ceil(n/s) cells (edge-padded), the grid the reader expects."""
+    pads = [(0, (-d) % s) for d in a.shape]
+    a = np.pad(a, pads, mode="edge")
+    z, y, x = (d // s for d in a.shape)
+    return a.reshape(z, s, y, s, x, s).mean(axis=(1, 3, 5))
+
+
 def downsample(a, s):
     """Average-pool by s in x and y (and z for 3-D) so a 500 m run can feed a 1 km 'standard' pack."""
     if s == 1:
@@ -79,16 +87,18 @@ FIELDS3D = [  # name, builder(nc)->array, encoding, params, resolution stride (1
     # cloud = droplets + cloud ice only. Snow is falling precipitation (mm-sized flakes, ~20x less light blocked per
     # kg than cloud ice): kept separate so the renderer can draw it as see-through fall streaks, not solid cloud
     ("cloud", lambda g: g("qc") + g("qi"), "log8", {"qmin": 5e-6, "qmax": 2e-2}, 1),
-    ("snow", lambda g: g("qs"), "log8", {"qmin": 5e-6, "qmax": 2e-2}, 1),
+    # snow, hail: half resolution (2026-12-17 shrink test: no visible change; they shade, the cloud field shapes)
+    ("snow", lambda g: g("qs"), "log8", {"qmin": 5e-6, "qmax": 2e-2}, 2),
     ("rain", lambda g: g("qr"), "log8", {"qmin": 1e-5, "qmax": 2e-2}, 1),
-    ("hail", lambda g: g("qg"), "log8", {"qmin": 2e-5, "qmax": 2e-2}, 1),
+    ("hail", lambda g: g("qg"), "log8", {"qmin": 2e-5, "qmax": 2e-2}, 2),
     ("w", lambda g: g("winterp"), "lin8", {"limit": 60.0, "deadband": 1.0}, 2),
     ("zvort", lambda g: g("zvort"), "lin8", {"limit": 0.05, "deadband": 0.004}, 2),
     # storm-relative winds (add motion.u/v for ground-relative) and temperature perturbation:
     # radar velocity, RFD / outflow winds, cold pools and gust fronts
-    ("u", lambda g: g("uinterp"), "lin8", {"limit": 60.0, "deadband": 0.25}, 2),
-    ("v", lambda g: g("vinterp"), "lin8", {"limit": 60.0, "deadband": 0.25}, 2),
-    ("thpert", lambda g: g("thpert"), "lin8", {"limit": 15.0, "deadband": 0.1}, 2),
+    # quarter resolution (2 km at hd): smooth fields, gameplay winds/cold pools; the full-res surface layer is in 2-D
+    ("u", lambda g: g("uinterp"), "lin8", {"limit": 60.0, "deadband": 0.25}, 4),
+    ("v", lambda g: g("vinterp"), "lin8", {"limit": 60.0, "deadband": 0.25}, 4),
+    ("thpert", lambda g: g("thpert"), "lin8", {"limit": 15.0, "deadband": 0.1}, 4),
     # 3-D radar reflectivity (CM1's own): echo tops, radar elevation scans, hail cores aloft
     ("dbz", lambda g: g("dbz"), "dbz8", {}, 2),
 ]
@@ -220,8 +230,8 @@ def main():
                 g = lambda n: np.asarray(nc[n][0], np.float32)
                 for (n, build, enc, p, st) in FIELDS3D:
                     arr = downsample(build(g), s)
-                    if st == 2:
-                        arr = arr[::2, ::2, ::2]
+                    if st > 1:
+                        arr = pool_ceil(arr, st)
                     chunk, kept, tot = brick_chunk(encode(arr, enc, p), 128 if enc == "lin8" else 0)
                     kept_total += kept; bricks_total += tot
                     index.append((f.tell(), len(chunk))); f.write(chunk)
