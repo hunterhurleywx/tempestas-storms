@@ -167,7 +167,8 @@ def fingerprint_line(index_path, name):
         return None, None
     lines = [l.rstrip("\n").split("\t") for l in open(index_path, encoding="utf-8") if l.strip() and not l.startswith("#")]
     header, rows = lines[0], lines[1:]
-    base = name.rsplit("_", 1)[0] if name.endswith(("_n", "_hr", "_750")) else name
+    # strip the run-variant suffix (resolution / domain tests) to find the storm's environment row
+    base = name.rsplit("_", 1)[0] if name.endswith(("_n", "_hr", "_750", "_tall")) else name
     for r in rows:
         if r[0] == base:
             return header[2:], r
