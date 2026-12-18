@@ -9,10 +9,23 @@ OUT="${1:-build}"
 rm -rf cm1-src && mkdir cm1-src && cd cm1-src
 git init -q && git remote add origin https://github.com/NCAR/CM1.git
 git fetch -q --depth 1 origin "$CM1_COMMIT" && git checkout -q FETCH_HEAD
+# Tempestas source patches (cm1/patches/NN-*.patch, see cm1/patches/README.md), applied in name
+# order. Any patch that does not apply cleanly stops the build.
+shopt -s nullglob
+for p in "$HERE"/patches/[0-9]*.patch; do
+  if git apply --check "$p" && git apply "$p"; then
+    echo "applied CM1 patch $(basename "$p")"
+  else
+    echo "ERROR: CM1 patch $(basename "$p") does not apply to $CM1_COMMIT" >&2
+    exit 1
+  fi
+done
+shopt -u nullglob
 # Same Makefile tweaks as the local build: netCDF paths from nf-config, libraries after objects,
 # and -DOPENMP passed to the preprocessor.
 cp "$HERE/Makefile.patched" src/Makefile
-(cd src && make -j"$(nproc)" FC=gfortran USE_OPENMP=true USE_NETCDF=true > build.log 2>&1) \
+# MAKE_JOBS limits parallel compile jobs (default: all cores).
+(cd src && make -j"${MAKE_JOBS:-$(nproc)}" FC=gfortran USE_OPENMP=true USE_NETCDF=true > build.log 2>&1) \
   || { tail -40 src/build.log; exit 1; }
 cd ..
 mkdir -p "$OUT"

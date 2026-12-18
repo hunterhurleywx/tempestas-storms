@@ -1,0 +1,314 @@
+# Tempestas CM1 patch 02: re-aim the moving domain on a restart
+#
+# Applies to: NCAR/CM1 commit 38ea3449b33e9e8547419ef6959f2df8d1a75c63 (cm1r21.1)
+# after patch 01. MIT licence; see cm1/LICENSE-CM1. Applied by cm1/build.sh.
+#
+# What: adds the logical restart_use_nml_move to &param16 (default .false.).
+#   .false.: stock behaviour. restart_read.F overwrites umove/vmove with the
+#            values stored in the restart file.
+#   .true. : after the restart file is read, the domain is switched to the
+#            umove/vmove in namelist.input. Every stored array that holds a
+#            velocity relative to the moving frame is shifted by
+#              du = umove(file) - umove(namelist),  dv = vmove(file) - vmove(namelist)
+#            so the ground-relative state is unchanged:
+#              ua, va                prognostic winds (u3d/v3d are copied from them in getset)
+#              u0, v0                base state, only when read from the file
+#                                    (do_lsnudge); otherwise base.F already built them
+#                                    from the sounding minus the namelist umove/vmove
+#              ug, vg                geostrophic-wind profiles (always read from the file)
+#              u1b, v1b              two-part SGS domain-mean profiles (only if dot2p)
+#              radbcw/e/s/n          open-boundary phase speeds, irbc = 4 only, clipped
+#                                    to the same ranges as bc.F radbcew4/radbcns4
+#              tavg, timavg (u, v)   time averages (eddy recycling), when they were read
+#            then umove, umovem1, umovem2 (and v) are set to the namelist values,
+#            so later restart files store the new speed.
+#            Not converted, because they are frame independent or already
+#            ground-relative: w, theta, pressure, moisture, TKE, tendencies,
+#            u1/v1/u10/v10/ust, swaths, avgsfc*, domainlocx/y, parcel positions.
+#            This is the same conversion CM1 itself applies in change_uvmove
+#            (azimavg.F) for do_adapt_move; cm1.F has it as a disabled
+#            "experimental" restart block. Using it with do_adapt_move stops the model.
+#
+# Why: a storm drifting toward the edge of a fine domain can be re-centred by
+# restarting with a corrected umove/vmove, instead of re-running from t = 0.
+# With umove/vmove equal to the stored ones, du = dv = 0 and nothing changes.
+#
+# Notes: the first step after the restart uses the dt stored in the file
+# (adapt_dt adjusts it from the next step); for a few m/s change the CFL
+# change is tiny. Stock CM1 without this flag builds u0 from the namelist
+# umove but takes umove from the file, so changing umove on a restart
+# without this flag gives an inconsistent state; keep them equal there.
+#
+# Files: src/input.F (flag, &param16), src/param.F (broadcast, echo,
+# incompatibility check), src/restart_read.F (save namelist values, new
+# subroutine reaim_moving_domain).
+#
+diff --git a/src/input.F b/src/input.F
+index ed05ed0..4a39e2c 100644
+--- a/src/input.F
++++ b/src/input.F
+@@ -255,6 +255,16 @@
+            time_azimavg,time_hifrq,time_ercyl,time_tavg,time_cuprm
+       integer count_last
+ 
++!-----------------------------------------------------------------------
++!  Tempestas patch 02: re-aim the moving domain on a restart.
++!  param16 flag restart_use_nml_move (default .false. = stock behaviour):
++!  when .true., a restart uses umove/vmove from namelist.input instead of
++!  the values stored in the restart file, and converts the stored
++!  domain-relative winds so the ground-relative state is unchanged.
++!  See restart_read.F (subroutine reaim_moving_domain).
++
++      logical :: restart_use_nml_move = .false.
++
+ !-----------------------------------------------------------------------
+ !  Begin namelists:
+ 
+@@ -309,7 +319,8 @@
+               restart_file_prs0,restart_file_pi0,restart_file_rho0,           &
+               restart_file_qv0,restart_file_u0,restart_file_v0,               &
+               restart_file_zs,restart_file_zh,restart_file_zf,                &
+-              restart_file_diags,restart_use_theta
++              restart_file_diags,restart_use_theta,                           &
++              restart_use_nml_move
+       namelist /param10/                                                      &
+               stat_w,stat_wlevs,stat_u,stat_v,stat_rmw,                       &
+               stat_pipert,stat_prspert,stat_thpert,stat_q,                    &
+diff --git a/src/param.F b/src/param.F
+index 3a98d33..b56ca24 100644
+--- a/src/param.F
++++ b/src/param.F
+@@ -511,6 +511,7 @@
+       call MPI_BCAST(restart_file_diags  ,1,MPI_LOGICAL,0,MPI_COMM_WORLD,ierr)
+       call MPI_BCAST(restart_use_theta   ,1,MPI_LOGICAL,0,MPI_COMM_WORLD,ierr)
+       call MPI_BCAST(restart_reset_frqtim,1,MPI_LOGICAL,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST(restart_use_nml_move,1,MPI_LOGICAL,0,MPI_COMM_WORLD,ierr)
+ 
+       call MPI_BCAST(stat_w      ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+       call MPI_BCAST(stat_wlevs  ,1,MPI_INTEGER,0,MPI_COMM_WORLD,ierr)
+@@ -996,6 +997,25 @@
+       ENDIF
+       ENDIF
+       !-----
++      ! Tempestas patch 02: re-aiming on restart is not compatible with the
++      ! adaptive domain-moving option (which sets umove/vmove itself)
++      IF( restart_use_nml_move .and. do_adapt_move )THEN
++        if(myid.eq.0)then
++        print *
++        print *,'  restart_use_nml_move = ',restart_use_nml_move
++        print *,'  do_adapt_move        = ',do_adapt_move
++        print *
++        print *,'  restart_use_nml_move cannot be used with do_adapt_move '
++        print *
++        print *,'   stopping model .... '
++        print *
++        endif
++#ifdef MPI
++        call MPI_BARRIER (MPI_COMM_WORLD,ierr)
++#endif
++        call stopcm1
++      ENDIF
++      !-----
+ #ifndef MPI
+       IF( restart_filetype.ge.3 )THEN
+         if(myid.eq.0)then
+@@ -4904,6 +4924,7 @@
+       if(dowr) write(outfile,*) 'restart_file_diags   = ',restart_file_diags
+       if(dowr) write(outfile,*) 'restart_use_theta    = ',restart_use_theta
+       if(dowr) write(outfile,*) 'restart_reset_frqtim = ',restart_reset_frqtim
++      if(dowr) write(outfile,*) 'restart_use_nml_move = ',restart_use_nml_move
+       if(dowr) write(outfile,*)
+ 
+ !--------------------------------------------------------------
+diff --git a/src/restart_read.F b/src/restart_read.F
+index 1f0ab1e..573fcef 100644
+--- a/src/restart_read.F
++++ b/src/restart_read.F
+@@ -191,6 +191,14 @@
+       real, dimension(:,:), allocatable :: datk1,datk2
+       integer, dimension(:), allocatable :: ix,iy,iz,ixu,iyv,izw
+       real, dimension(:), allocatable :: rx,ry,rz,rxu,ryv,rzw
++      real :: umove_nml,vmove_nml
++
++!-----------------------------------------------------------------------
++
++      ! Tempestas patch 02: remember umove/vmove from namelist.input
++      ! (the restart file overwrites them below)
++      umove_nml = umove
++      vmove_nml = vmove
+ 
+ !-----------------------------------------------------------------------
+ 
+@@ -2663,6 +2671,12 @@
+         qcten = 0.0
+       endif
+ 
++      ! Tempestas patch 02: optionally re-aim the moving domain
++      IF( restart_use_nml_move )THEN
++        call reaim_moving_domain(umove_nml,vmove_nml,ua,va,u0,v0,ug,vg,u1b,v1b,  &
++                                 radbcw,radbce,radbcs,radbcn,tavg,timavg,rtavg)
++      ENDIF
++
+       return
+ 
+ 778   print *,'  error opening restart file '
+@@ -2684,6 +2698,159 @@
+       end subroutine restart_read
+ 
+ 
++!ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
++!ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
++!ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
++
++
++      subroutine reaim_moving_domain(unew,vnew,ua,va,u0,v0,ug,vg,u1b,v1b,  &
++                                     radbcw,radbce,radbcs,radbcn,tavg,timavg,rtavg)
++      use input
++      use constants , only : csmax
++      implicit none
++
++      !----------------------------------------------------------------
++      ! Tempestas patch 02.
++      !
++      ! Called at the end of restart_read when restart_use_nml_move is
++      ! .true.  On entry umove/vmove hold the values from the restart
++      ! file (the frame the stored fields are relative to); unew/vnew
++      ! are the values from namelist.input.  With imove = 1 CM1 stores
++      ! u - umove and v - vmove, so every stored array that holds a
++      ! domain-relative velocity is shifted by
++      !     du = umove(file) - umove(namelist)
++      !     dv = vmove(file) - vmove(namelist)
++      ! which leaves the ground-relative state (ua+umove, va+vmove)
++      ! unchanged.  Same conversion as change_uvmove (azimavg.F), which
++      ! CM1 uses for do_adapt_move.
++      !
++      ! Converted here:
++      !   ua, va        prognostic winds (u3d/v3d are copied from these
++      !                 later in getset)
++      !   u0, v0        base-state winds, ONLY if they were read from the
++      !                 restart file (do_lsnudge or do_adapt_move).
++      !                 Otherwise they were built by base.F from the
++      !                 sounding minus the namelist umove/vmove and are
++      !                 already in the new frame.
++      !   ug, vg        geostrophic-wind profiles (always read from file)
++      !   u1b, v1b      domain-mean wind profiles of the two-part SGS
++      !                 model (only if dot2p)
++      !   radbcw/e/s/n  open-boundary phase speeds (only irbc = 4, where
++      !                 they are carried between steps); clipped to the
++      !                 same ranges as radbcew4/radbcns4 in bc.F
++      !   tavg, timavg  time-averaged u, v (only if dotimeavg and they
++      !                 were read, i.e. not interp_on_restart)
++      ! Not converted (frame independent or already ground-relative):
++      !   w, theta, pressure, moisture, TKE, tendencies, u1/v1/u10/v10,
++      !   ust, swaths, avgsfc*, domainlocx/y (domain position so far),
++      !   parcel positions.
++      !----------------------------------------------------------------
++
++      real, intent(in) :: unew,vnew
++      real, intent(inout), dimension(ib:ie+1,jb:je,kb:ke) :: ua,u0
++      real, intent(inout), dimension(ib:ie,jb:je+1,kb:ke) :: va,v0
++      real, intent(inout), dimension(kb:ke) :: ug,vg,u1b,v1b
++      real, intent(inout), dimension(jb:je,kb:ke) :: radbcw,radbce
++      real, intent(inout), dimension(ib:ie,kb:ke) :: radbcs,radbcn
++      double precision, intent(inout), dimension(ibta:ieta,jbta:jeta,kbta:keta,ntim,ntavr) :: tavg
++      real, intent(inout), dimension(ibta:ieta,jbta:jeta,kbta:keta,ntavr) :: timavg
++      double precision, intent(inout), dimension(ntim) :: rtavg
++
++      integer :: i,j,k,nt
++      real :: du,dv
++
++      du = umove - unew
++      dv = vmove - vnew
++
++      if( myid.eq.0 )then
++        print *
++        print *,'  restart_use_nml_move: re-aiming the moving domain '
++        print *,'    umove,vmove from restart file = ',umove,vmove
++        print *,'    umove,vmove from namelist     = ',unew,vnew
++        print *,'    added to domain-relative u,v  = ',du,dv
++        print *
++      endif
++
++      ! prognostic winds:
++      do k=kb,ke
++        do j=jb,je
++        do i=ib,ie+1
++          ua(i,j,k) = ua(i,j,k) + du
++        enddo
++        enddo
++        do j=jb,je+1
++        do i=ib,ie
++          va(i,j,k) = va(i,j,k) + dv
++        enddo
++        enddo
++      enddo
++
++      ! base state, only if it came from the restart file:
++      IF( do_lsnudge .or. do_adapt_move )THEN
++        do k=kb,ke
++          do j=jb,je
++          do i=ib,ie+1
++            u0(i,j,k) = u0(i,j,k) + du
++          enddo
++          enddo
++          do j=jb,je+1
++          do i=ib,ie
++            v0(i,j,k) = v0(i,j,k) + dv
++          enddo
++          enddo
++        enddo
++      ENDIF
++
++      ! geostrophic wind profiles:
++      do k=kb,ke
++        ug(k) = ug(k) + du
++        vg(k) = vg(k) + dv
++      enddo
++
++      ! two-part SGS model domain-mean profiles:
++      IF( dot2p )THEN
++        do k=kb,ke
++          u1b(k) = u1b(k) + du
++          v1b(k) = v1b(k) + dv
++        enddo
++      ENDIF
++
++      ! open-boundary phase speeds (grid-relative), irbc = 4 only:
++      IF( irbc.eq.4 )THEN
++        if( wbc.eq.2 ) radbcw = max( min( radbcw + du , 0.0 ) , -csmax )
++        if( ebc.eq.2 ) radbce = min( max( radbce + du , 0.0 ) ,  csmax )
++        if( sbc.eq.2 ) radbcs = max( min( radbcs + dv , 0.0 ) , -csmax )
++        if( nbc.eq.2 ) radbcn = min( max( radbcn + dv , 0.0 ) ,  csmax )
++      ENDIF
++
++      ! time-averaged winds (tavg holds sums of var*dt per bin, rtavg the
++      ! summed time per bin, timavg the average):
++      IF( dotimeavg .and. ( .not. interp_on_restart ) )THEN
++        if( utav.ge.1 )then
++          timavg(:,:,:,utav) = timavg(:,:,:,utav) + du
++          do nt=1,ntim
++            tavg(:,:,:,nt,utav) = tavg(:,:,:,nt,utav) + dble(du)*rtavg(nt)
++          enddo
++        endif
++        if( vtav.ge.1 )then
++          timavg(:,:,:,vtav) = timavg(:,:,:,vtav) + dv
++          do nt=1,ntim
++            tavg(:,:,:,nt,vtav) = tavg(:,:,:,nt,vtav) + dble(dv)*rtavg(nt)
++          enddo
++        endif
++      ENDIF
++
++      ! from now on the domain moves at the namelist speed:
++      umove   = unew
++      umovem1 = unew
++      umovem2 = unew
++      vmove   = vnew
++      vmovem1 = vnew
++      vmovem2 = vnew
++
++      end subroutine reaim_moving_domain
++
++
+ !ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ !ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ !ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

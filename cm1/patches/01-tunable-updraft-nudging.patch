@@ -1,0 +1,199 @@
+# Tempestas CM1 patch 01: tunable iinit=12 updraft nudging
+#
+# Applies to: NCAR/CM1 commit 38ea3449b33e9e8547419ef6959f2df8d1a75c63 (cm1r21.1),
+# MIT licence; see cm1/LICENSE-CM1. Applied by cm1/build.sh with `git apply`.
+#
+# What: stock CM1 hard-codes the Naylor & Gilmore (2012) updraft-nudging
+# parameters in src/init3d.F (iinit = 12 block). This patch reads them from a
+# new optional namelist group &tempestas_nudge instead. Each variable defaults
+# to the stock hard-coded value, so a namelist.input without the group (all
+# current templates) runs exactly as before.
+#
+# Why: so each storm can choose its own nudging (wider, deeper or stronger,
+# like Coffer & Parker's 15 km x 2.5 km, 2.5 km centre, 15 m/s for 1200 s),
+# or move it off the domain centre, without rebuilding CM1.
+#
+# Mapping (namelist variable -> init3d.F variable, stock default):
+#   wnudge_xoff  -> xc_wnudge = centerx + wnudge_xoff   (0.0 m, i.e. domain centre)
+#   wnudge_yoff  -> yc_wnudge = centery + wnudge_yoff   (0.0 m)
+#   wnudge_xrad  -> xr_wnudge     horizontal x radius   (10000.0 m)
+#   wnudge_yrad  -> yr_wnudge     horizontal y radius   (10000.0 m)
+#   wnudge_zc    -> zc_wnudge     centre height         (1500.0 m)
+#   wnudge_zrad  -> zr_wnudge     vertical radius       (1500.0 m)
+#   wnudge_alpha -> alpha_wnudge  1/e-folding time      (0.5 1/s)
+#   wnudge_wmax  -> wmax_wnudge   target w at centre    (10.0 m/s)
+#   wnudge_t1    -> t1_wnudge     start of linear ramp-down (900.0 s)
+#   wnudge_t2    -> t2_wnudge     nudging off           (1200.0 s)
+# Offsets are in the (moving) model domain's coordinates, relative to the
+# domain centre, so the meaning does not depend on iorigin.
+# The group is only used when iinit = 12. CM1 sets iinit = 0 on restarts
+# (param.F), so nudging never resumes after a restart.
+#
+# Files: src/input.F (variables + namelist group), src/param.F (read the
+# optional group, MPI broadcast, sanity check: radii > 0, alpha >= 0,
+# 0 <= t1 <= t2, echo to output), src/init3d.F (use the values, print them).
+#
+diff --git a/src/init3d.F b/src/init3d.F
+index c1bd113..356332e 100644
+--- a/src/init3d.F
++++ b/src/init3d.F
+@@ -1369,20 +1369,32 @@
+ 
+       ELSEIF(iinit.eq.12)THEN
+ 
+-        xc_wnudge     =  centerx                   ! x_c (m), center point of nudging in x
+-        xr_wnudge     =  10000.0                   ! x_r (m), radius of nudging in x
++        ! Tempestas patch 01: the values below come from namelist group
++        ! &tempestas_nudge (see input.F).  Its defaults are the values
++        ! that stock CM1 r21.1 hard-codes here (shown in brackets).
+ 
+-        yc_wnudge     =  centery                   ! y_c (m), center point of nudging in y
+-        yr_wnudge     =  10000.0                   ! y_r (m), radius of nudging in y
++        xc_wnudge     =  centerx + wnudge_xoff     ! x_c (m), center point of nudging in x  [centerx]
++        xr_wnudge     =  wnudge_xrad               ! x_r (m), radius of nudging in x  [10000.0]
+ 
+-        zc_wnudge     =   1500.0                   ! z_c (m), center point of nudging in z
+-        zr_wnudge     =   1500.0                   ! z_r (m), radius of nudging in z
++        yc_wnudge     =  centery + wnudge_yoff     ! y_c (m), center point of nudging in y  [centery]
++        yr_wnudge     =  wnudge_yrad               ! y_r (m), radius of nudging in y  [10000.0]
+ 
+-        alpha_wnudge  =      0.5                   ! alpha (1/s), inverse e-folding time for nudging
+-        wmax_wnudge   =     10.0                   ! w_max (m/s), max value of w to nudge towards
++        zc_wnudge     =  wnudge_zc                 ! z_c (m), center point of nudging in z  [1500.0]
++        zr_wnudge     =  wnudge_zrad               ! z_r (m), radius of nudging in z  [1500.0]
+ 
+-        t1_wnudge     =    900.0                   ! time (s) to start ramping down nudging
+-        t2_wnudge     =   1200.0                   ! time (s) to turn off nudging
++        alpha_wnudge  =  wnudge_alpha              ! alpha (1/s), inverse e-folding time for nudging  [0.5]
++        wmax_wnudge   =  wnudge_wmax               ! w_max (m/s), max value of w to nudge towards  [10.0]
++
++        t1_wnudge     =  wnudge_t1                 ! time (s) to start ramping down nudging  [900.0]
++        t2_wnudge     =  wnudge_t2                 ! time (s) to turn off nudging  [1200.0]
++
++        if(dowr) write(outfile,*)
++        if(dowr) write(outfile,*) '  iinit=12 updraft nudging (&tempestas_nudge):'
++        if(dowr) write(outfile,*) '    xc,yc,zc (m)     = ',xc_wnudge,yc_wnudge,zc_wnudge
++        if(dowr) write(outfile,*) '    xr,yr,zr (m)     = ',xr_wnudge,yr_wnudge,zr_wnudge
++        if(dowr) write(outfile,*) '    alpha,wmax       = ',alpha_wnudge,wmax_wnudge
++        if(dowr) write(outfile,*) '    t1,t2 (s)        = ',t1_wnudge,t2_wnudge
++        if(dowr) write(outfile,*)
+ 
+ 
+         ! Don't change anything below here:
+diff --git a/src/input.F b/src/input.F
+index 3c82e9e..ed05ed0 100644
+--- a/src/input.F
++++ b/src/input.F
+@@ -350,6 +350,28 @@
+       namelist /param21/                                                      &
+               hurr_vg,hurr_rad,hurr_vgpl,hurr_rotate
+ 
++!-----------------------------------------------------------------------
++!  Tempestas patch 01: tunable iinit=12 updraft nudging.
++!  Optional namelist group &tempestas_nudge.  The defaults are the values
++!  hard-coded in stock CM1 r21.1 init3d.F, so a namelist.input without
++!  this group runs exactly as before.  Only used when iinit = 12.
++
++      real :: wnudge_xoff  =     0.0   ! x offset (m) of nudging centre from domain centre (centerx)
++      real :: wnudge_yoff  =     0.0   ! y offset (m) of nudging centre from domain centre (centery)
++      real :: wnudge_xrad  = 10000.0   ! x radius (m)
++      real :: wnudge_yrad  = 10000.0   ! y radius (m)
++      real :: wnudge_zc    =  1500.0   ! height (m) of nudging centre
++      real :: wnudge_zrad  =  1500.0   ! z radius (m)
++      real :: wnudge_alpha =     0.5   ! alpha (1/s), inverse e-folding time of nudging
++      real :: wnudge_wmax  =    10.0   ! w (m/s) nudged towards at the centre
++      real :: wnudge_t1    =   900.0   ! time (s) at which linear ramp-down starts
++      real :: wnudge_t2    =  1200.0   ! time (s) at which nudging is off
++
++      namelist /tempestas_nudge/                                              &
++              wnudge_xoff,wnudge_yoff,wnudge_xrad,wnudge_yrad,                &
++              wnudge_zc,wnudge_zrad,wnudge_alpha,wnudge_wmax,                 &
++              wnudge_t1,wnudge_t2
++
+ !  End namelists:
+ 
+     CONTAINS
+diff --git a/src/param.F b/src/param.F
+index e1e309b..3a98d33 100644
+--- a/src/param.F
++++ b/src/param.F
+@@ -278,6 +278,11 @@
+ 721   continue
+       rewind(20)
+ 
++      ! Tempestas patch 01: optional group; if absent, defaults (stock values) are kept
++      read(20,nml=tempestas_nudge,end=761)
++761   continue
++      rewind(20)
++
+       close(unit=20)
+ 
+ #ifdef MPI
+@@ -637,6 +642,18 @@
+       call MPI_BCAST( hurr_vgpl       ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
+       call MPI_BCAST( hurr_rotate     ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
+ 
++      ! Tempestas patch 01:
++      call MPI_BCAST( wnudge_xoff     ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST( wnudge_yoff     ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST( wnudge_xrad     ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST( wnudge_yrad     ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST( wnudge_zc       ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST( wnudge_zrad     ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST( wnudge_alpha    ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST( wnudge_wmax     ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST( wnudge_t1       ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++      call MPI_BCAST( wnudge_t2       ,1,MPI_REAL   ,0,MPI_COMM_WORLD,ierr)
++
+       IF ( ptype.eq.26 .or. ptype.eq.27 .or. ptype.eq.28 ) THEN
+       call MPI_BCAST(ccn       ,1,MPI_REAL,0,MPI_COMM_WORLD,ierr)
+       call MPI_BCAST(rho_qr    ,1,MPI_REAL,0,MPI_COMM_WORLD,ierr)
+@@ -1839,6 +1856,28 @@
+         call stopcm1
+       ENDIF
+       !-----
++      ! Tempestas patch 01: sanity checks for &tempestas_nudge
++      IF( iinit.eq.12 )THEN
++      IF( wnudge_xrad.le.0.0 .or. wnudge_yrad.le.0.0 .or. wnudge_zrad.le.0.0 .or.  &
++          wnudge_alpha.lt.0.0 .or. wnudge_t1.lt.0.0 .or. wnudge_t2.lt.wnudge_t1 )THEN
++        if(myid.eq.0)then
++        print *
++        print *,'  invalid &tempestas_nudge values: '
++        print *,'    wnudge_xrad,wnudge_yrad,wnudge_zrad = ',wnudge_xrad,wnudge_yrad,wnudge_zrad
++        print *,'    wnudge_alpha                        = ',wnudge_alpha
++        print *,'    wnudge_t1,wnudge_t2                 = ',wnudge_t1,wnudge_t2
++        print *,'  need radii > 0, alpha >= 0, 0 <= t1 <= t2 '
++        print *
++        print *,'   stopping model .... '
++        print *
++        endif
++#ifdef MPI
++        call MPI_BARRIER (MPI_COMM_WORLD,ierr)
++#endif
++        call stopcm1
++      ENDIF
++      ENDIF
++      !-----
+       IF( (output_format.le.0) .or. (output_format.ge.3) )THEN
+         if(myid.eq.0)then
+         print *
+@@ -3014,6 +3053,19 @@
+       if(dowr) write(outfile,*) 'hurr_rotate = ',hurr_rotate
+       if(dowr) write(outfile,*)
+ 
++      ! Tempestas patch 01:
++      if(dowr) write(outfile,*) 'wnudge_xoff  = ',wnudge_xoff
++      if(dowr) write(outfile,*) 'wnudge_yoff  = ',wnudge_yoff
++      if(dowr) write(outfile,*) 'wnudge_xrad  = ',wnudge_xrad
++      if(dowr) write(outfile,*) 'wnudge_yrad  = ',wnudge_yrad
++      if(dowr) write(outfile,*) 'wnudge_zc    = ',wnudge_zc
++      if(dowr) write(outfile,*) 'wnudge_zrad  = ',wnudge_zrad
++      if(dowr) write(outfile,*) 'wnudge_alpha = ',wnudge_alpha
++      if(dowr) write(outfile,*) 'wnudge_wmax  = ',wnudge_wmax
++      if(dowr) write(outfile,*) 'wnudge_t1    = ',wnudge_t1
++      if(dowr) write(outfile,*) 'wnudge_t2    = ',wnudge_t2
++      if(dowr) write(outfile,*)
++
+ 
+       IF ( ptype >= 26 .and. dowr ) THEN
+         write(outfile,NML=nssl2mom_params)
