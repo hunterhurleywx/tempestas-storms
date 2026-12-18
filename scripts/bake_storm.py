@@ -93,6 +93,43 @@ def downsample(a, s):
     return a.reshape(ny // s, s, nx // s, s).mean(axis=(1, 3))
 
 
+class Regrid:
+    """Linear interpolation of a stretched CM1 grid onto a uniform one (the pack format assumes even spacing).
+
+    Separable: each axis gets an index pair and a weight once; every field then costs two gathers per axis.
+    Horizontal: uniform `dx` over a centred crop `xlen` (km-scale stretched edges are dropped or coarsely sampled);
+    vertical: uniform `dz` from the first level up to `ztop`. Source coordinates in metres.
+    """
+
+    def __init__(self, xh, yh, zh, dx, dz, xlen, ztop):
+        def axis(src, start, n, step):
+            tgt = start + step * (np.arange(n) + 0.5)
+            j = np.clip(np.searchsorted(src, tgt) - 1, 0, len(src) - 2)
+            w = np.clip((tgt - src[j]) / (src[j + 1] - src[j]), 0.0, 1.0).astype(np.float32)
+            return j, w
+        cx, cy = 0.5 * (xh[0] + xh[-1]), 0.5 * (yh[0] + yh[-1])
+        xlen = min(xlen, xh[-1] - xh[0], yh[-1] - yh[0])
+        self.nx = self.ny = int(xlen // dx)
+        self.nz = int((min(ztop, zh[-1]) - 0.0) // dz)
+        self.ix = axis(xh, cx - 0.5 * self.nx * dx, self.nx, dx)
+        self.iy = axis(yh, cy - 0.5 * self.ny * dx, self.ny, dx)
+        self.iz = axis(zh, 0.0, self.nz, dz)
+        self.dx, self.dz = dx, dz
+
+    @staticmethod
+    def _lerp(a, j, w, ax):
+        a0, a1 = np.take(a, j, axis=ax), np.take(a, j + 1, axis=ax)
+        shape = [1] * a.ndim; shape[ax] = len(w)
+        w = w.reshape(shape)
+        return a0 * (1 - w) + a1 * w
+
+    def __call__(self, a):
+        if a.ndim == 3:
+            a = self._lerp(a, *self.iz, 0)
+        a = self._lerp(a, *self.iy, a.ndim - 2)
+        return self._lerp(a, *self.ix, a.ndim - 1).astype(np.float32)
+
+
 FIELDS3D = [  # name, builder(nc)->array, encoding, params, resolution stride (1 = full, 2 = half)
     # cloud = droplets + cloud ice only. Snow is falling precipitation (mm-sized flakes, ~20x less light blocked per
     # kg than cloud ice): kept separate so the renderer can draw it as see-through fall streaks, not solid cloud
@@ -168,7 +205,7 @@ def fingerprint_line(index_path, name):
     lines = [l.rstrip("\n").split("\t") for l in open(index_path, encoding="utf-8") if l.strip() and not l.startswith("#")]
     header, rows = lines[0], lines[1:]
     # strip the run-variant suffix (resolution / domain tests) to find the storm's environment row
-    base = name.rsplit("_", 1)[0] if name.endswith(("_n", "_hr", "_750", "_tall")) else name
+    base = name.rsplit("_", 1)[0] if name.endswith(("_n", "_hr", "_750", "_tall", "_s200", "_s100")) else name
     for r in rows:
         if r[0] == base:
             return header[2:], r
@@ -184,6 +221,8 @@ def main():
     ap.add_argument("--grid-stride", type=int, default=1, help="average-pool the grid by this factor")
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--codec", default="xz", choices=["xz", "zlib"], help="chunk compression")
+    ap.add_argument("--regrid", default="auto", help="stretched-grid runs: DX,DZ,XLEN,ZTOP in metres, e.g. 250,150,50000,20000 "
+                    "(uniform DX over a centred XLEN crop, uniform DZ up to ZTOP); 'auto' = on if the grid is stretched")
     ap.add_argument("--fingerprint-from", default="src/main/resources/assets/tempestas/storms/library_index.tsv")
     a = ap.parse_args()
     global CODEC
@@ -197,14 +236,31 @@ def main():
         sys.exit("no frames found")
 
     s = a.grid_stride
+    rg = None
     with fr.open(items[0]) as nc:
         xh, zh = np.asarray(nc["xh"][:]), np.asarray(nc["zh"][:])
-        nx0, ny0, nz0 = len(xh), len(nc["yh"][:]), len(zh)
+        yh = np.asarray(nc["yh"][:])
+        nx0, ny0, nz0 = len(xh), len(yh), len(zh)
         dx = float(xh[1] - xh[0]) * 1000 * s
         dz = float(zh[1] - zh[0]) * 1000 * s
         umove = float(nc["umove"][0]) if "umove" in nc.variables else 0.0
         vmove = float(nc["vmove"][0]) if "vmove" in nc.variables else 0.0
-    nx, ny, nz = nx0 // s, ny0 // s, nz0 // s
+    stretched = np.ptp(np.diff(xh)) > 1e-3 or np.ptp(np.diff(zh)) > 1e-3
+    if a.regrid == "auto" and stretched:
+        # hd: 250 m / 150 m over the central 50 km; the std pack (--grid-stride 2) gets 500 m / 300 m instead
+        a.regrid = f"{250 * s},{150 * s},50000,20000"
+        s = 1
+    if a.regrid and a.regrid != "auto":
+        if s != 1:
+            sys.exit("--regrid and --grid-stride cannot be combined")
+        rdx, rdz, rlen, rtop = (float(v) for v in a.regrid.split(","))
+        rg = Regrid(xh * 1000, yh * 1000, zh * 1000, rdx, rdz, rlen, rtop)
+        nx, ny, nz, dx, dz = rg.nx, rg.ny, rg.nz, rdx, rdz
+        print(f"regrid: {nx0}x{ny0}x{nz0} stretched -> {nx}x{ny}x{nz} uniform @ {dx:.0f} m / {dz:.0f} m")
+    elif stretched:
+        sys.exit("stretched grid: pass --regrid DX,DZ,XLEN,ZTOP (or auto)")
+    else:
+        nx, ny, nz = nx0 // s, ny0 // s, nz0 // s
 
     hdr = {"format": "tstorm", "version": "1", "name": a.name, "type": a.type, "source": a.src,
            "grid.nx": nx, "grid.ny": ny, "grid.nz": nz, "grid.dx_m": f"{dx:.1f}", "grid.dz_m": f"{dz:.1f}",
@@ -242,7 +298,7 @@ def main():
         for k, item in enumerate(items):
             with fr.open(item) as nc:
                 minutes.append(int(round(float(nc["time"][0]) / 60)))
-                g = lambda n: np.asarray(nc[n][0], np.float32)
+                g = (lambda n: rg(np.asarray(nc[n][0], np.float32))) if rg else (lambda n: np.asarray(nc[n][0], np.float32))
                 for (n, build, enc, p, st) in FIELDS3D:
                     arr = downsample(build(g), s)
                     if st > 1:
@@ -252,7 +308,13 @@ def main():
                     index.append((f.tell(), len(chunk))); f.write(chunk)
                 def plane(var):
                     return g(var[0])[var[1]] if isinstance(var, tuple) else g(var)
-                planes = [encode(downsample(plane(var), s), enc, p).tobytes() for (_, var, enc, p) in FIELDS2D]
+                # (with --regrid, 2-D planes are taken from the already-regridded 3-D field, or regridded here)
+                def plane2(var):
+                    if isinstance(var, tuple):
+                        return g(var[0])[var[1]]
+                    v = np.asarray(nc[var][0], np.float32)
+                    return rg(v) if rg else v
+                planes = [encode(downsample(plane2(var), s), enc, p).tobytes() for (_, var, enc, p) in FIELDS2D]
                 chunk = compress(b"".join(planes))
                 index.append((f.tell(), len(chunk))); f.write(chunk)
             if k % 10 == 0 or k == len(items) - 1:
