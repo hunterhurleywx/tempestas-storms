@@ -1,0 +1,5 @@
+# Stretched-grid TEST (2026-12-18): 200 m horizontal over the central 20 km (stretching to 2 km at the edges of an
+# 86 km box), 75 m vertical below 1.5 km stretching to 600 m by 6.2 km, top 20 km; 90 min storm time.
+# nx = nos/dx_inner + (tot-nos)/(0.5*(dx_inner+dx_outer)) = 100 + 60 = 160;
+# nz = str_bot/dz_bot + (ztop-str_top)/dz_top + (str_top-str_bot)/(0.5*(dz_bot+dz_top)) = 20 + 23 + 14 = 57 (README.stretch).
+

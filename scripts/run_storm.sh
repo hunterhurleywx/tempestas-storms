@@ -61,7 +61,10 @@ WALL=$(( $(date +%s) - START ))
 for f in cm1out_0*.nc; do [ -f "$f" ] && trim "$f"; done   # the last frame(s)
 FRAMES=$(ls "$NCDIR"/cm1out_0*.nc 2>/dev/null | wc -l)
 echo "cm1 rc=$RC frames=$FRAMES wall=${WALL}s cores=$(nproc)"
-[ $RC -eq 0 ] && [ "$FRAMES" -ge 150 ] || { tail -30 cm1out.log; echo "cm1 rc=$RC frames=$FRAMES" > "$OUT/$NAME/FAILED"; cp cm1out.log "$OUT/$NAME/"; exit 2; }
+# expected frames from the template's timax / tapfrq (one per minute for the 3 h runs: 181); allow a few missing
+TIMAX=$(awk -F= '/^ *timax *=/{gsub(/[ ,]/,"",$2); print $2}' namelist.input); TAPFRQ=$(awk -F= '/^ *tapfrq *=/{gsub(/[ ,]/,"",$2); print $2}' namelist.input)
+MINFR=$(python3 -c "print(int(float('${TIMAX:-10800}')/float('${TAPFRQ:-60}')*0.83))")
+[ $RC -eq 0 ] && [ "$FRAMES" -ge "$MINFR" ] || { tail -30 cm1out.log; echo "cm1 rc=$RC frames=$FRAMES" > "$OUT/$NAME/FAILED"; cp cm1out.log "$OUT/$NAME/"; exit 2; }
 
 # preview (GIF, key frames, per-minute stats)
 # preview from the trimmed frames (they keep every field the preview needs)
