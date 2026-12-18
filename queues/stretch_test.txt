@@ -3,3 +3,4 @@
 # nx = nos/dx_inner + (tot-nos)/(0.5*(dx_inner+dx_outer)) = 100 + 60 = 160;
 # nz = str_bot/dz_bot + (ztop-str_top)/dz_top + (str_top-str_bot)/(0.5*(dz_bot+dz_top)) = 20 + 23 + 14 = 57 (README.stretch).
 
+tornado_happy_tx_2021_s200 11.4 19.0 160 160 supercell_nudge_s200 0
