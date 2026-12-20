@@ -1,0 +1,4 @@
+# LP test case (2026-12-20): Kanorado KS 2025-05-18 (Chase Archive 80ea9c14, "tornado, structure, LP"), RAP 22Z
+# profile at the case point. MLCAPE 2512, ML LCL 1418 m, ESRH 287, S06 30.7 m/s, PW 25.5 mm. Box motion = 0.85 x Bunkers RM
+# (15.3 m/s from 199 deg); the tall runs drifted ~15-20% slower than Bunkers. Tall template with qv / lcl output.
+lp_kanorado_ks_2025_tall 4.2 12.3 160 160 supercell_nudge_tall_qv 0
