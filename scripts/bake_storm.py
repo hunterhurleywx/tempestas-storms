@@ -158,6 +158,12 @@ FIELDS2D = [  # name, variable, encoding, params
     ("sfc_v", ("vinterp", 0), "lin8", {"limit": 60.0, "deadband": 0.25}),
     ("sfc_thpert", ("thpert", 0), "lin8", {"limit": 15.0, "deadband": 0.1}),
 ]
+# added only when the run wrote them (template supercell_nudge_tall_qv, 2026-12-19): surface moisture and the
+# surface parcel's LCL, for physics-driven inflow-tail types (the cool forward-flank air's condensation height)
+OPTIONAL2D = [
+    ("sfc_qv", ("qv", 0), "log8", {"qmin": 1e-3, "qmax": 3e-2}),
+    ("lcl", "lcl", "lin8", {"limit": 5000.0, "deadband": 0.0}),
+]
 
 
 def encode(arr, enc, p):
@@ -245,6 +251,7 @@ def main():
         dz = float(zh[1] - zh[0]) * 1000 * s
         umove = float(nc["umove"][0]) if "umove" in nc.variables else 0.0
         vmove = float(nc["vmove"][0]) if "vmove" in nc.variables else 0.0
+        f2 = FIELDS2D + [o for o in OPTIONAL2D if (o[1][0] if isinstance(o[1], tuple) else o[1]) in nc.variables]
     stretched = np.ptp(np.diff(xh)) > 1e-3 or np.ptp(np.diff(zh)) > 1e-3
     if a.regrid == "auto" and stretched:
         # hd: 250 m / 150 m over the central 50 km; the std pack (--grid-stride 2) gets 500 m / 300 m instead
@@ -265,14 +272,14 @@ def main():
     hdr = {"format": "tstorm", "version": "1", "name": a.name, "type": a.type, "source": a.src,
            "grid.nx": nx, "grid.ny": ny, "grid.nz": nz, "grid.dx_m": f"{dx:.1f}", "grid.dz_m": f"{dz:.1f}",
            "grid.z0_m": f"{dz / 2:.1f}", "motion.u": f"{umove:.3f}", "motion.v": f"{vmove:.3f}",
-           "brick": B, "frames.count": len(items), "fields3d.count": len(FIELDS3D), "fields2d.count": len(FIELDS2D)}
+           "brick": B, "frames.count": len(items), "fields3d.count": len(FIELDS3D), "fields2d.count": len(f2)}
     hdr["chunk.codec"] = CODEC
     for i, (n, _, enc, p, st) in enumerate(FIELDS3D):
         hdr[f"f3.{i}.name"] = n; hdr[f"f3.{i}.encoding"] = enc; hdr[f"f3.{i}.stride"] = st
         hdr[f"f3.{i}.empty"] = 128 if enc == "lin8" else 0
         for k, v in p.items():
             hdr[f"f3.{i}.{k}"] = v
-    for i, (n, _, enc, p) in enumerate(FIELDS2D):
+    for i, (n, _, enc, p) in enumerate(f2):
         hdr[f"f2.{i}.name"] = n; hdr[f"f2.{i}.encoding"] = enc
         for k, v in p.items():
             hdr[f"f2.{i}.{k}"] = v
@@ -314,7 +321,7 @@ def main():
                         return g(var[0])[var[1]]
                     v = np.asarray(nc[var][0], np.float32)
                     return rg(v) if rg else v
-                planes = [encode(downsample(plane2(var), s), enc, p).tobytes() for (_, var, enc, p) in FIELDS2D]
+                planes = [encode(downsample(plane2(var), s), enc, p).tobytes() for (_, var, enc, p) in f2]
                 chunk = compress(b"".join(planes))
                 index.append((f.tell(), len(chunk))); f.write(chunk)
             if k % 10 == 0 or k == len(items) - 1:
