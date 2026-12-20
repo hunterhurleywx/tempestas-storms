@@ -1,0 +1,6 @@
+# Bundled supercell bases re-run with moisture output (2026-12-19): identical to bases_tall.txt except the template
+# also writes qv (3-D) and lcl (2-D), for physics-driven inflow-tail types (surface dewpoint / cool-air LCL).
+hp_hillcity_ks_2011_tall -1.8 12.0 160 160 supercell_nudge_tall_qv 0
+moore_2013_rap_tall 15.7 6.3 160 160 supercell_nudge_tall_qv 0
+tornado_happy_tx_2021_tall 11.4 19.0 160 160 supercell_nudge_tall_qv 0
+mship_miami_tx_2025_tall 7.6 -4.0 160 160 supercell_nudge_tall_qv 0
