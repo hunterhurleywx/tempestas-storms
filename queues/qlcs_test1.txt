@@ -1,0 +1,7 @@
+# Squall-line trigger tests (2026-12-23): updraft nudging along a 120-140 km line (&tempestas_nudge), 1 km / 500 m, 240 x 200 km, 4 h, a frame every 10 min.
+# Estimated about 65 min each (120 x 120 km for 3 h takes 14 min). Winds rotated so the 0-6 km shear points along +x, the line lies along y.
+# name umove vmove nx ny template irandp
+qlcs_iowa2020_a 17.0 0.0 240 200 line_a 1
+qlcs_iowa2020_b 17.0 0.0 240 200 line_b 1
+qlcs_cool_a 28.0 14.0 240 200 line_b 1
+qlcs_ideal_a 15.0 0.0 240 200 line_a 1

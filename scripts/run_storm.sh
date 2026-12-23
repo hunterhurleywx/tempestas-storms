@@ -7,7 +7,10 @@ read -r NAME UM VM NX NY TPL RP <<< "$1"
 BUILD="$(realpath "$2")"; OUT="$(realpath -m "$3")"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 RUN="$PWD/run_$NAME"
-CHECK_FILE=31          # cm1out_000031.nc = t = 30 min (one file per minute, file 1 = t = 0)
+CHECK_MIN=30           # simulated minutes until the check; lines (templates line_*) organise slower
+case "$TPL" in line_*) CHECK_MIN=60;; esac
+TAP=$(awk -F= '/^ *tapfrq *=/{gsub(/[ ,]/,"",$2); print $2}' "$REPO/cm1/templates/$TPL.namelist")
+CHECK_FILE=$(python3 -c "print(int($CHECK_MIN*60/float('${TAP:-60}'))+1)")   # file 1 = t = 0; one file per minute: 31 = 30 min
 MIN_W=10               # m/s
 
 rm -rf "$RUN" && mkdir -p "$RUN" "$OUT/$NAME/nc"
@@ -19,7 +22,10 @@ sed -e 's/^\( *isnd *= *\)[0-9]*/\17/' \
     -e "s/^\( *irandp *= *\)[0-9]*/\1$RP/" \
     "$REPO/cm1/templates/$TPL.namelist" > "$RUN/namelist.input"
 
-KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qv,lcl,qc,qr,qi,qs,qg,nci,ncs,ncr,ncg,dbz,uinterp,vinterp,winterp,zvort,cref,uh,rain,prate,cpc,cph,sws,svs,sps,srs,sgs,sus,shs"
+case "$TPL" in
+  line_*) KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qc,qr,qi,qs,qg,dbz,uinterp,vinterp,winterp,cref,rain,prate,sws,svs,sps";;   # tests: the lean set
+  *) KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qv,lcl,qc,qr,qi,qs,qg,nci,ncs,ncr,ncg,dbz,uinterp,vinterp,winterp,zvort,cref,uh,rain,prate,cpc,cph,sws,svs,sps,srs,sgs,sus,shs";;
+esac
 NCDIR="$OUT/$NAME/nc"
 trim() {  # trim one raw frame into $NCDIR (keep game fields, deflate 5 + shuffle), then delete the raw file
   local f=$1 vars
@@ -49,9 +55,9 @@ while kill -0 $PID 2>/dev/null; do
     W=$(python3 -c "
 from netCDF4 import Dataset; import numpy as np
 with Dataset('$(frame_path "$(printf 'cm1out_%06d.nc' $((CHECK_FILE)))")') as nc: print(round(float(np.max(nc['winterp'][0])),1))")
-    echo "sanity check at 30 min: max w = $W m/s"
+    echo "sanity check at $CHECK_MIN min: max w = $W m/s"
     if python3 -c "import sys; sys.exit(0 if $W >= $MIN_W else 1)"; then :; else
-      echo "NO STORM: max w $W < $MIN_W m/s at 30 min, stopping"; kill $PID; wait $PID
+      echo "NO STORM: max w $W < $MIN_W m/s at $CHECK_MIN min, stopping"; kill $PID; wait $PID
       echo "no_storm w30=$W" > "$OUT/$NAME/FAILED"; cp cm1out.log "$OUT/$NAME/"; exit 3
     fi
   fi
