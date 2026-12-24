@@ -1,0 +1,4 @@
+# The squall line that worked (qlcs_ideal_a, run 51452393249) for the game: 750 m / 375 m, 240 x 201 km, 4 h, a frame every 2 min.
+# Estimated 2.7-3.2 h: the 1 km run took 58 min; 1.78 x the columns, 1.2 x the levels, 1.33 x the steps, about 5 x the frames.
+# name umove vmove nx ny template irandp
+qlcs_ideal_750 15.0 0.0 320 268 qlcs_750 1

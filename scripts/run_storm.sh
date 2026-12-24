@@ -7,8 +7,8 @@ read -r NAME UM VM NX NY TPL RP <<< "$1"
 BUILD="$(realpath "$2")"; OUT="$(realpath -m "$3")"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 RUN="$PWD/run_$NAME"
-CHECK_MIN=30           # simulated minutes until the check; lines (templates line_*) organise slower
-case "$TPL" in line_*) CHECK_MIN=60;; esac
+CHECK_MIN=30           # simulated minutes until the check; lines (templates line_*, qlcs_*) organise slower
+case "$TPL" in line_*|qlcs_*) CHECK_MIN=60;; esac
 TAP=$(awk -F= '/^ *tapfrq *=/{gsub(/[ ,]/,"",$2); print $2}' "$REPO/cm1/templates/$TPL.namelist")
 CHECK_FILE=$(python3 -c "print(int($CHECK_MIN*60/float('${TAP:-60}'))+1)")   # file 1 = t = 0; one file per minute: 31 = 30 min
 MIN_W=10               # m/s
@@ -24,6 +24,7 @@ sed -e 's/^\( *isnd *= *\)[0-9]*/\17/' \
 
 case "$TPL" in
   line_*) KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qc,qr,qi,qs,qg,dbz,uinterp,vinterp,winterp,cref,rain,prate,sws,svs,sps";;   # tests: the lean set
+  qlcs_*) KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qv,lcl,qc,qr,qi,qs,qg,dbz,uinterp,vinterp,winterp,zvort,cref,uh,rain,prate,cpc,cph,sws,svs,sps,srs,sgs,sus,shs";;   # (a big domain: without the number concentrations, which the bake does not use)
   *) KEEP="time,xh,yh,zh,xf,yf,zf,umove,vmove,thpert,qv,lcl,qc,qr,qi,qs,qg,nci,ncs,ncr,ncg,dbz,uinterp,vinterp,winterp,zvort,cref,uh,rain,prate,cpc,cph,sws,svs,sps,srs,sgs,sus,shs";;
 esac
 NCDIR="$OUT/$NAME/nc"
