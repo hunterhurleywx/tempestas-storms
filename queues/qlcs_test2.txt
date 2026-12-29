@@ -1,0 +1,7 @@
+# Squall lines with trailing rain (2026-12-29): four kinds of air, 1 km / 500 m, 300 x 260 km, 7 h, the earth's rotation on, a frame every 10 min.
+# Estimated 2.4-3.3 h each (the 240 x 200 km, 4 h tests took 49-68 min; 1.63 x the columns, 1.75 x the time). Air: scripts/line_profiles.py
+# name umove vmove nx ny template irandp
+qlcs_t2_long 18.0 0.0 300 260 line_c 1
+qlcs_t2_strong 21.0 4.0 300 260 line_c 1
+qlcs_t2_lean 17.0 6.0 300 260 line_c 1
+qlcs_t2_both 21.0 6.0 300 260 line_c 1
