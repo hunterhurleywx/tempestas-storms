@@ -1,5 +1,7 @@
 #!/bin/bash
 # Run one CM1 storm, verify a storm actually formed, render a preview and trim the output.
+# On the way: a progress sheet every 15 or 30 minutes (PROGRESS="15 30 ..."), and a storm can be called off alone:
+# a file stop/<name> on the branch "stop" ends it (exit 4).
 #   bash scripts/run_storm.sh "<name> <umove> <vmove> <nx> <ny> <template> <irandp>" <cm1-build-dir> <out-dir>
 # Fails (exit 3) early if no storm has formed 30 simulated minutes in (max w < 10 m/s).
 set -uo pipefail
@@ -51,6 +53,20 @@ checked=0
 while kill -0 $PID 2>/dev/null; do
   sleep 20
   trim_complete
+  N_DONE=$(ls "$NCDIR"/cm1out_0*.nc 2>/dev/null | wc -l)          # file 1 = minute 0
+  for m in ${PROGRESS:-}; do
+    P="$REPO/progress/$NAME/$(printf '%03d' "$m")"
+    if [ "${TAP%.*}" = 60 ] && [ "$N_DONE" -gt "$m" ] && [ ! -f "$P.txt" ]; then
+      python3 "$REPO/scripts/progress.py" "$NCDIR" "$P" "$NAME" "$m" || { mkdir -p "$(dirname "$P")"; echo "progress sheet failed" > "$P.txt"; }
+    fi
+  done
+  if [ -n "${GH_TOKEN:-}" ] && [ $(( $(date +%s) - ${ASKED:-0} )) -ge 60 ]; then
+    ASKED=$(date +%s)
+    if curl -sf -m 10 -o /dev/null -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/stop/$NAME?ref=stop"; then
+      echo "CALLED OFF at about minute $((N_DONE - 1))"; kill $PID; wait $PID
+      echo "called_off minute=$((N_DONE - 1))" > "$OUT/$NAME/FAILED"; cp cm1out.log "$OUT/$NAME/"; exit 4
+    fi
+  fi
   if [ $checked = 0 ] && [ -f "$(frame_path "$(printf 'cm1out_%06d.nc' $((CHECK_FILE + 1)))")" ]; then
     checked=1
     W=$(python3 -c "

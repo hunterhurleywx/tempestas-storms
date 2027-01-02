@@ -73,10 +73,36 @@ jobs:
       - name: Storm name
         id: n
         run: echo "name=$(echo '${{ matrix.storm }}' | awk '{print $1}')" >> "$GITHUB_OUTPUT"
-      - name: Run storm
+      # The storm runs in the background, so that its progress sheets can be handed over while it grows.
+      - name: Start storm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROGRESS: "15 30 45 60 75 90 120 150"
         run: |
           chmod +x build/cm1.exe
-          bash scripts/run_storm.sh "${{ matrix.storm }}" build out
+          nohup bash -c 'bash scripts/run_storm.sh "$0" build out; echo $? > storm.rc' "${{ matrix.storm }}" > storm.log 2>&1 &
+          echo $! > storm.pid
+      - uses: ./.github/actions/progress
+        with: { name: "${{ steps.n.outputs.name }}", minute: 15 }
+      - uses: ./.github/actions/progress
+        with: { name: "${{ steps.n.outputs.name }}", minute: 30 }
+      - uses: ./.github/actions/progress
+        with: { name: "${{ steps.n.outputs.name }}", minute: 45 }
+      - uses: ./.github/actions/progress
+        with: { name: "${{ steps.n.outputs.name }}", minute: 60 }
+      - uses: ./.github/actions/progress
+        with: { name: "${{ steps.n.outputs.name }}", minute: 75 }
+      - uses: ./.github/actions/progress
+        with: { name: "${{ steps.n.outputs.name }}", minute: 90 }
+      - uses: ./.github/actions/progress
+        with: { name: "${{ steps.n.outputs.name }}", minute: 120 }
+      - uses: ./.github/actions/progress
+        with: { name: "${{ steps.n.outputs.name }}", minute: 150 }
+      - name: Run storm
+        run: |
+          while [ ! -f storm.rc ] && kill -0 "$(cat storm.pid)" 2>/dev/null; do sleep 5; done
+          cat storm.log
+          exit "$(cat storm.rc 2>/dev/null || echo 9)"
       - name: Upload to R2
         if: success() && inputs.r2_prefix != ''
         env:

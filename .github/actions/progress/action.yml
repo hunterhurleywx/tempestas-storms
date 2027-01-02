@@ -1,0 +1,16 @@
+name: progress
+description: Hand over the progress sheet of a running storm as an artifact (can be downloaded while the job runs)
+inputs:
+  name: { required: true, description: Storm name }
+  minute: { required: true, description: Simulated minute }
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash scripts/wait_progress.sh "${{ inputs.name }}" ${{ inputs.minute }}
+    - uses: actions/upload-artifact@v4
+      with:
+        name: progress-${{ inputs.name }}-${{ inputs.minute }}
+        path: progress/${{ inputs.name }}/*
+        if-no-files-found: ignore
+        retention-days: 5
