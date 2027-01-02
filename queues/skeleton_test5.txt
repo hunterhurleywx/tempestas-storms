@@ -1,0 +1,9 @@
+# One new storm per type for the skeleton library (2027-01-02): huge, HP, LP, low-topped, cold core. RAP / ERA5 profiles at the
+# case points (Chase Archive). Same set-up as the other tall runs (500 m / 250 m, 80 x 80 km, 3 h); box motion = 0.85 x Bunkers RM.
+# Earlier tall runs took 105-174 min each (limit 300).
+# name umove vmove nx ny template irandp
+violent_bowdle_sd_2010_tall 13.2 7.7 160 160 supercell_nudge_tall_qv 0
+hp_joplin_mo_2011_tall 14.6 2.3 160 160 supercell_nudge_tall_qv 0
+lp_laramie_wy_2018_tall 5.5 -1.5 160 160 supercell_nudge_tall_qv 0
+lowtop_washington_il_2013_tall 21.3 12.3 160 160 supercell_nudge_tall_qv 0
+coldcore_bern_ks_2019_tall 8.5 14.2 160 160 supercell_nudge_tall_qv 0
